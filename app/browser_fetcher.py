@@ -8,21 +8,196 @@ Playwright-based Ctrip flight fetcher with:
 
 import asyncio
 import logging
+import socket
+import struct
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlparse
 
 logger = logging.getLogger("browser_fetcher")
 
 # Serialize Chromium launches so small VPS instances never OOM
 _BROWSER_LOCK = asyncio.Lock()
 
+
+class _Socks5AuthHttpBridge:
+    """
+    Lightweight local HTTP CONNECT -> authenticated SOCKS5 bridge.
+    Chromium does not natively support SOCKS5 username/password authentication,
+    so we expose a temporary 127.0.0.1 HTTP proxy that tunnels through SOCKS5 + RFC1929 auth.
+    """
+
+    def __init__(self, socks_host: str, socks_port: int, username: str, password: str) -> None:
+        self.socks_host = socks_host
+        self.socks_port = socks_port
+        self.username = username
+        self.password = password
+        self._server: Optional[asyncio.AbstractServer] = None
+        self.local_port: int = 0
+
+    async def start(self) -> str:
+        self._server = await asyncio.start_server(self._handle_client, "127.0.0.1", 0)
+        sock = self._server.sockets[0]
+        self.local_port = sock.getsockname()[1]
+        return f"http://127.0.0.1:{self.local_port}"
+
+    async def stop(self) -> None:
+        if self._server:
+            self._server.close()
+            try:
+                await self._server.wait_closed()
+            except Exception:
+                pass
+            self._server = None
+
+    async def _connect_socks5(self, target_host: str, target_port: int) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(self.socks_host, self.socks_port), timeout=15.0
+        )
+        try:
+            # Greeting: SOCKS5, 2 methods (no-auth, user/pass) or user/pass
+            if self.username:
+                writer.write(b"\x05\x02\x00\x02")
+            else:
+                writer.write(b"\x05\x01\x00")
+            await writer.drain()
+
+            ver, method = await asyncio.wait_for(reader.readexactly(2), timeout=10.0)
+            if ver != 5:
+                raise ConnectionError("Invalid SOCKS5 version")
+
+            if method == 0x02:
+                u = self.username.encode("utf-8")
+                p = self.password.encode("utf-8")
+                writer.write(bytes([0x01, len(u)]) + u + bytes([len(p)]) + p)
+                await writer.drain()
+                _, status = await asyncio.wait_for(reader.readexactly(2), timeout=10.0)
+                if status != 0x00:
+                    raise PermissionError("SOCKS5 账号密码认证失败")
+            elif method != 0x00:
+                raise ConnectionError(f"Unsupported SOCKS5 auth method: {method}")
+
+            # CONNECT request using domain name (0x03) so DNS resolves on proxy side
+            host_bytes = target_host.encode("utf-8")
+            req = b"\x05\x01\x00\x03" + bytes([len(host_bytes)]) + host_bytes + struct.pack("!H", target_port)
+            writer.write(req)
+            await writer.drain()
+
+            hdr = await asyncio.wait_for(reader.readexactly(4), timeout=15.0)
+            if hdr[1] != 0x00:
+                raise ConnectionError(f"SOCKS5 connect failed (code {hdr[1]})")
+            atyp = hdr[3]
+            if atyp == 1:
+                await reader.readexactly(4 + 2)
+            elif atyp == 3:
+                dlen = (await reader.readexactly(1))[0]
+                await reader.readexactly(dlen + 2)
+            elif atyp == 4:
+                await reader.readexactly(16 + 2)
+            return reader, writer
+        except Exception:
+            writer.close()
+            raise
+
+    @staticmethod
+    async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while True:
+                data = await reader.read(16384)
+                if not data:
+                    break
+                writer.write(data)
+                await writer.drain()
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def _handle_client(self, c_reader: asyncio.StreamReader, c_writer: asyncio.StreamWriter) -> None:
+        s_writer = None
+        try:
+            raw_hdr = await asyncio.wait_for(c_reader.readuntil(b"\r\n\r\n"), timeout=15.0)
+            first_line = raw_hdr.split(b"\r\n", 1)[0].decode("latin1")
+            parts = first_line.split(" ")
+            if len(parts) < 3:
+                c_writer.close()
+                return
+            method, target, proto = parts[0], parts[1], parts[2]
+
+            if method.upper() == "CONNECT":
+                host, _, port_str = target.partition(":")
+                port = int(port_str or "443")
+                s_reader, s_writer = await self._connect_socks5(host, port)
+                c_writer.write(f"{proto} 200 Connection Established\r\n\r\n".encode("latin1"))
+                await c_writer.drain()
+            else:
+                parsed = urlparse(target)
+                host = parsed.hostname or ""
+                port = parsed.port or 80
+                s_reader, s_writer = await self._connect_socks5(host, port)
+                s_writer.write(raw_hdr)
+                await s_writer.drain()
+
+            await asyncio.gather(
+                self._pipe(c_reader, s_writer),
+                self._pipe(s_reader, c_writer),
+                return_exceptions=True,
+            )
+        except Exception:
+            try:
+                c_writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+                await c_writer.drain()
+            except Exception:
+                pass
+        finally:
+            try:
+                c_writer.close()
+            except Exception:
+                pass
+            if s_writer:
+                try:
+                    s_writer.close()
+                except Exception:
+                    pass
+
+
+def _build_playwright_proxy(proxy_url: str) -> Tuple[Optional[Dict[str, Any]], Optional[_Socks5AuthHttpBridge]]:
+    proxy_url = (proxy_url or "").strip()
+    if not proxy_url:
+        return None, None
+    if "://" not in proxy_url:
+        proxy_url = "http://" + proxy_url
+    parsed = urlparse(proxy_url)
+    scheme = (parsed.scheme or "http").lower()
+    host = parsed.hostname or ""
+    port = parsed.port
+    username = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+
+    if not host or not port:
+        return {"server": proxy_url}, None
+
+    if scheme in ("socks5", "socks5h") and (username or password):
+        bridge = _Socks5AuthHttpBridge(host, port, username, password)
+        return None, bridge
+
+    cfg: Dict[str, Any] = {"server": f"{scheme}://{host}:{port}"}
+    if username:
+        cfg["username"] = username
+    if password:
+        cfg["password"] = password
+    return cfg, None
+
 # JS snippet to inspect flight cards, loading state, and transit-visa tags
 # Works across both Ctrip domestic & international flight layouts
 _EXTRACT_JS = """
 () => {
   const bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
-  const captchaKeywords = ['安全验证', '拖动滑块', '请完成验证', '人机验证', '行为验证'];
-  const hasCaptcha = captchaKeywords.some(k => bodyText.includes(k));
+  const captchaKeywords = ['安全验证', '拖动滑块', '请完成验证', '人机验证', '行为验证', 'whaleguard', 'blockId'];
+  const hasCaptcha = captchaKeywords.some(k => bodyText.toLowerCase().includes(k.toLowerCase()));
 
   const loadingKeywords = ['正在为您搜索', '正在实时搜索', '正在搜索更多', '更多低价航班加载中', '正在加载', 'Searching'];
   const hasLoadingText = loadingKeywords.some(k => bodyText.includes(k));
@@ -177,7 +352,12 @@ async def fetch_ctrip_via_browser(
     filtered_out_total = 0
 
     async with _BROWSER_LOCK:
+        proxy_cfg, socks_bridge = _build_playwright_proxy(proxy)
         try:
+            if socks_bridge is not None:
+                local_http_proxy = await socks_bridge.start()
+                proxy_cfg = {"server": local_http_proxy}
+
             async with async_playwright() as p:
                 launch_kwargs: Dict[str, Any] = {
                     "headless": True,
@@ -187,8 +367,8 @@ async def fetch_ctrip_via_browser(
                         "--disable-dev-shm-usage",
                     ],
                 }
-                if proxy.strip():
-                    launch_kwargs["proxy"] = {"server": proxy.strip()}
+                if proxy_cfg:
+                    launch_kwargs["proxy"] = proxy_cfg
 
                 browser = await p.chromium.launch(**launch_kwargs)
                 try:
@@ -241,7 +421,7 @@ async def fetch_ctrip_via_browser(
                             if snap.get("hasCaptcha"):
                                 return (
                                     "rate_limited",
-                                    "携程页面弹出安全验证，已停止本次抓取（请稍后重试或配置有效 Cookie/代理）",
+                                    "携程防火墙(WhaleGuard/安全验证)拦截了当前服务器IP，请在设置中配置住宅/国内代理或在本地网络运行",
                                     records,
                                 )
 
@@ -302,6 +482,9 @@ async def fetch_ctrip_via_browser(
         except Exception as exc:
             logger.exception("Browser fetcher failed")
             return "error", f"浏览器抓取异常: {exc}", []
+        finally:
+            if socks_bridge is not None:
+                await socks_bridge.stop()
 
     if not records:
         extra = f"（已过滤 {filtered_out_total} 个需过境签航班）" if filtered_out_total > 0 else "（可能当日无航班、或服务器IP访问携程需配置Cookie/代理）"

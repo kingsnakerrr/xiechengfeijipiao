@@ -314,7 +314,10 @@
         <div class="card">
           <div class="card-header">
             <div class="card-title">🌐 实时机票低价监控看板（公开展示）</div>
-            <button class="btn btn-outline btn-sm" id="refreshPublicBtn">刷新数据</button>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span style="font-size:12px; color:#34d399;">● 自动每 3 秒刷新</span>
+              <button class="btn btn-outline btn-sm" id="refreshPublicBtn">立即刷新</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -475,9 +478,9 @@
             </div>
             <div class="form-grid">
               <div class="field">
-                <label>HTTP/SOCKS 代理（可选）</label>
-                <input type="text" id="setProxy" placeholder="例如 http://127.0.0.1:7890" />
-                <small>若海外/国内 VPS 访问携程或 Telegram 受限时填写</small>
+                <label>HTTP/SOCKS5 代理（可选，支持带账号密码）</label>
+                <input type="text" id="setProxy" placeholder="例如 socks5://用户名:密码@IP:端口 或 http://IP:端口" />
+                <small>支持带账号密码的 SOCKS5（自动本地桥接）与 HTTP 代理</small>
               </div>
               <div class="field">
                 <label>自定义携程 Cookie（可选）</label>
@@ -1298,11 +1301,25 @@
     $("refreshListBtn").addEventListener("click", loadTasks);
     $("refreshAlertsBtn").addEventListener("click", loadAlerts);
 
-    // Auto refresh every 30s
+    // Auto refresh public board every 3s, admin tasks every 10s
+    let _pubRefreshing = false;
+    setInterval(async () => {
+      if (activeTab === "public" && !_pubRefreshing && !document.hidden) {
+        _pubRefreshing = true;
+        try {
+          await loadPublicTasks();
+        } catch (_) {
+        } finally {
+          _pubRefreshing = false;
+        }
+      }
+    }, 3000);
+
     setInterval(() => {
-      if (activeTab === "public") loadPublicTasks().catch(() => {});
-      if (activeTab === "tasks" && isAdmin) loadTasks().catch(() => {});
-    }, 30000);
+      if (activeTab === "tasks" && isAdmin && !document.hidden) {
+        loadTasks().catch(() => {});
+      }
+    }, 10000);
 
     bootstrap();
   </script>
