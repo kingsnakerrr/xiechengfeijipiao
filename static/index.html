@@ -253,11 +253,12 @@
 </head>
 <body>
 
-  <!-- Login View -->
-  <div id="loginView" class="login-wrap hidden">
-    <div class="login-card">
-      <h1>✈️ 携程低价机票监控</h1>
-      <p class="sub">后台持续刷新 · 低价阈值预警 · Telegram 频道推送</p>
+  <!-- Login Modal (Admin Backend) -->
+  <div id="loginModal" class="modal-backdrop hidden">
+    <div class="login-card" style="position:relative;">
+      <button class="btn btn-outline btn-sm" id="closeLoginModal" style="position:absolute;top:16px;right:16px;">关闭</button>
+      <h1>🔐 管理后台登录</h1>
+      <p class="sub">登录后可管理监控任务、TG 机器人及系统设置</p>
       <form id="loginForm">
         <div class="field">
           <label>管理员账号</label>
@@ -267,32 +268,77 @@
           <label>管理员密码</label>
           <input type="password" id="loginPass" required placeholder="请输入密码" autocomplete="current-password" />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">登 录</button>
+        <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">登 录 管 理 后 台</button>
       </form>
       <div class="hint-box">
-        首次启动会自动生成随机账号密码，请在终端日志或 <code>data/initial_credentials.txt</code> 中查看。
+        首次启动会自动生成随机账号密码，请在服务器日志或 <code>data/initial_credentials.txt</code> 中查看。
       </div>
     </div>
   </div>
 
-  <!-- App View -->
-  <div id="appView" class="hidden">
+  <!-- Main App View (Public Homepage + Admin Tabs when logged in) -->
+  <div id="appView">
     <header>
       <div class="brand">✈️ 携程低价机票监控</div>
       <div class="nav-tabs">
-        <button class="nav-tab active" data-tab="tasks">监控任务</button>
-        <button class="nav-tab" data-tab="alerts">通知日志</button>
-        <button class="nav-tab" data-tab="settings">TG 机器人 & 设置</button>
+        <button class="nav-tab active" data-tab="public">公开低价看板</button>
+        <button class="nav-tab admin-only hidden" data-tab="tasks">任务管理 (后台)</button>
+        <button class="nav-tab admin-only hidden" data-tab="alerts">通知日志</button>
+        <button class="nav-tab admin-only hidden" data-tab="settings">TG 机器人 & 设置</button>
       </div>
       <div class="user-area">
-        <span>管理员: <strong id="currentUser"></strong></span>
-        <button class="btn btn-outline btn-sm" id="logoutBtn">退出</button>
+        <button class="btn btn-primary btn-sm" id="openLoginBtn">🔐 管理员登录</button>
+        <span id="adminUserLabel" class="hidden">管理员: <strong id="currentUser"></strong></span>
+        <button class="btn btn-outline btn-sm hidden" id="logoutBtn">退出</button>
       </div>
     </header>
 
     <main>
-      <!-- Tasks Tab -->
-      <section id="tab-tasks">
+      <!-- Public Homepage Tab -->
+      <section id="tab-public">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">监控航线总数</div>
+            <div class="kpi-val" id="pubKpiTotal">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">正在监控中</div>
+            <div class="kpi-val" id="pubKpiActive" style="color:#34d399">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">曾命中目标低价</div>
+            <div class="kpi-val" id="pubKpiHit" style="color:#fbbf24">0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🌐 实时机票低价监控看板（公开展示）</div>
+            <button class="btn btn-outline btn-sm" id="refreshPublicBtn">刷新数据</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>起飞 → 目的地（中文地址）</th>
+                  <th>设置起飞时间</th>
+                  <th>创建时间</th>
+                  <th>最新低价</th>
+                  <th>最近命中目标低价（价格 & 时间）</th>
+                  <th>监控状态</th>
+                  <th>详情 / 购票</th>
+                </tr>
+              </thead>
+              <tbody id="publicTableBody">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted);">加载中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin Tasks Tab -->
+      <section id="tab-tasks" class="hidden">
         <div class="kpi-grid">
           <div class="kpi-card">
             <div class="kpi-label">监控任务总数</div>
@@ -564,12 +610,28 @@
     </div>
   </div>
 
-  <!-- Price History Modal -->
+  <!-- Task Detail & Price History Modal -->
   <div id="priceModal" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal" style="max-width:700px;">
       <div class="modal-header">
-        <h3 id="priceModalTitle">最新低价明细</h3>
+        <h3 id="priceModalTitle">任务详情与最新低价</h3>
         <button class="btn btn-outline btn-sm" id="closePriceModal">关闭</button>
+      </div>
+      <div id="taskDetailSummary" class="hidden" style="margin-bottom:16px; padding:14px; border-radius:10px; background:#0f172a; border:1px solid var(--border);">
+        <div class="form-grid" style="gap:10px; font-size:13px;">
+          <div><span style="color:var(--muted)">起飞 → 目的地：</span><strong id="detRoute"></strong></div>
+          <div><span style="color:var(--muted)">任务创建时间：</span><span id="detCreated"></span></div>
+          <div><span style="color:var(--muted)">设置起飞时间：</span><span id="detDepart"></span></div>
+          <div><span style="color:var(--muted)">监控设置低价：</span><strong id="detTarget" style="color:#fbbf24"></strong></div>
+          <div><span style="color:var(--muted)">当前最新低价：</span><strong id="detLatest" style="color:#34d399"></strong></div>
+          <div><span style="color:var(--muted)">最近命中低价：</span><span id="detHit"></span></div>
+        </div>
+        <div id="detMsg" style="margin-top:8px; font-size:12px; color:var(--muted);"></div>
+        <div style="margin-top:12px;">
+          <a id="detBuyLink" href="#" target="_blank" class="btn btn-primary" style="width:100%; text-decoration:none;">
+            🛒 前往携程直接购买最新最低价航班 ↗
+          </a>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -594,6 +656,9 @@
     let cities = [];
     let currentSettings = {};
     let cachedTasks = [];
+    let publicTasksCache = [];
+    let isAdmin = false;
+    let activeTab = "public";
 
     function showToast(msg, isError = false) {
       const el = $("toast");
@@ -613,8 +678,8 @@
       const resp = await fetch(url, opts);
       const data = await resp.json().catch(() => ({}));
       if (resp.status === 401) {
-        showLogin();
-        throw new Error(data.detail || "未登录");
+        setLoggedOutUI();
+        throw new Error(data.detail || "未登录或登录已过期");
       }
       if (!resp.ok) {
         throw new Error(data.detail || data.message || `请求失败 (${resp.status})`);
@@ -622,28 +687,63 @@
       return data;
     }
 
-    function showLogin() {
-      $("appView").classList.add("hidden");
-      $("loginView").classList.remove("hidden");
+    function switchTab(tab) {
+      if (tab !== "public" && !isAdmin) {
+        $("loginModal").classList.remove("hidden");
+        return;
+      }
+      activeTab = tab;
+      document.querySelectorAll(".nav-tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tab);
+      });
+      ["public", "tasks", "alerts", "settings"].forEach((t) => {
+        $("tab-" + t).classList.toggle("hidden", t !== tab);
+      });
+      if (tab === "public") loadPublicTasks();
+      if (tab === "tasks") loadTasks();
+      if (tab === "alerts") loadAlerts();
+      if (tab === "settings") loadSettings();
     }
 
-    function showApp(username) {
+    function setLoggedOutUI() {
+      isAdmin = false;
+      document.querySelectorAll(".admin-only").forEach((el) => el.classList.add("hidden"));
+      $("openLoginBtn").classList.remove("hidden");
+      $("adminUserLabel").classList.add("hidden");
+      $("logoutBtn").classList.add("hidden");
+      if (activeTab !== "public") switchTab("public");
+    }
+
+    function setLoggedInUI(username) {
+      isAdmin = true;
       $("currentUser").textContent = username;
-      $("loginView").classList.add("hidden");
-      $("appView").classList.remove("hidden");
+      document.querySelectorAll(".admin-only").forEach((el) => el.classList.remove("hidden"));
+      $("openLoginBtn").classList.add("hidden");
+      $("adminUserLabel").classList.remove("hidden");
+      $("logoutBtn").classList.remove("hidden");
+      $("loginModal").classList.add("hidden");
     }
 
     async function bootstrap() {
+      await loadPublicTasks();
       try {
-        const me = await api("/api/me");
-        showApp(me.username);
-        await Promise.all([loadCities(), loadSettings(), loadTasks(), loadAlerts()]);
+        const resp = await fetch("/api/me", { credentials: "same-origin" });
+        if (resp.ok) {
+          const me = await resp.json();
+          setLoggedInUI(me.username);
+          await Promise.all([loadCities(), loadSettings(), loadTasks(), loadAlerts()]);
+        } else {
+          setLoggedOutUI();
+        }
       } catch (_) {
-        showLogin();
+        setLoggedOutUI();
       }
     }
 
     // Login / Logout
+    $("openLoginBtn").addEventListener("click", () => $("loginModal").classList.remove("hidden"));
+    $("closeLoginModal").addEventListener("click", () => $("loginModal").classList.add("hidden"));
+
     $("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -654,9 +754,10 @@
             password: $("loginPass").value,
           }),
         });
-        showToast("登录成功");
-        showApp(res.username);
+        showToast("管理员登录成功");
+        setLoggedInUI(res.username);
         await Promise.all([loadCities(), loadSettings(), loadTasks(), loadAlerts()]);
+        switchTab("tasks");
       } catch (err) {
         showToast(err.message, true);
       }
@@ -664,24 +765,133 @@
 
     $("logoutBtn").addEventListener("click", async () => {
       await fetch("/api/logout", { method: "POST" });
-      showLogin();
-      showToast("已退出登录");
+      setLoggedOutUI();
+      showToast("已退出管理后台");
     });
 
     // Tabs
     document.querySelectorAll(".nav-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        const tab = btn.dataset.tab;
-        ["tasks", "alerts", "settings"].forEach((t) => {
-          $("tab-" + t).classList.toggle("hidden", t !== tab);
-        });
-        if (tab === "tasks") loadTasks();
-        if (tab === "alerts") loadAlerts();
-        if (tab === "settings") loadSettings();
-      });
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
+
+    // Public Homepage Board
+    async function loadPublicTasks() {
+      try {
+        const resp = await fetch("/api/public/tasks");
+        const data = await resp.json();
+        const tasks = data.tasks || [];
+        publicTasksCache = tasks;
+        $("pubKpiTotal").textContent = tasks.length;
+        $("pubKpiActive").textContent = tasks.filter((t) => t.enabled).length;
+        $("pubKpiHit").textContent = tasks.filter((t) => t.last_hit_price !== null).length;
+
+        const tbody = $("publicTableBody");
+        if (!tasks.length) {
+          tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:32px;">暂无监控航线，请管理员登录后在后台添加监控任务</td></tr>`;
+          return;
+        }
+
+        tbody.innerHTML = tasks.map((t) => {
+          const visaTag = t.include_transit_visa
+            ? `<span class="badge badge-yellow">含过境签</span>`
+            : `<span class="badge badge-green">免过境签</span>`;
+          const dateText = t.date_mode === "range"
+            ? `${t.start_date} ~ ${t.end_date}<br><span style="color:var(--muted);font-size:11px;">时间段</span>`
+            : `${t.start_date}<br><span style="color:var(--muted);font-size:11px;">特定日期</span>`;
+          const createdText = t.created_at ? t.created_at.replace("T", " ") : "暂无";
+
+          let latestHtml = `<span style="color:var(--muted)">暂无</span>`;
+          if (t.last_lowest_price !== null) {
+            const isHitNow = t.last_lowest_price <= t.target_price;
+            latestHtml = `<span class="${isHitNow ? "price-hit" : "price-normal"}">¥${t.last_lowest_price}</span>`
+              + (isHitNow ? ` <span class="badge badge-green">达标</span>` : "")
+              + `<br><span style="color:var(--muted);font-size:11px;">出发日: ${t.last_lowest_date || t.start_date}</span>`;
+          }
+
+          let hitHtml = `<span style="color:var(--muted)">暂无</span>`;
+          if (t.last_hit_price !== null) {
+            const hitTime = t.last_hit_at ? t.last_hit_at.replace("T", " ") : "";
+            hitHtml = `<span class="price-hit">¥${t.last_hit_price}</span>`
+              + `<br><span style="color:var(--muted);font-size:11px;">${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}</span>`;
+          }
+
+          const checkedText = t.last_checked_at ? t.last_checked_at.replace("T", " ") : "尚未刷新";
+
+          return `
+            <tr style="cursor:pointer;" onclick="viewPublicPrices(${t.id})">
+              <td>
+                <strong>${t.from_city} (${t.from_code}) → ${t.to_city} (${t.to_code})</strong> ${visaTag}<br>
+                <span style="color:var(--muted);font-size:11px;">目标低价 ≤ ¥${t.target_price}</span>
+              </td>
+              <td>${dateText}</td>
+              <td style="color:var(--muted);font-size:12px;white-space:nowrap;">${createdText}</td>
+              <td>${latestHtml}</td>
+              <td>${hitHtml}</td>
+              <td>
+                ${statusBadge(t)}<br>
+                <span style="color:var(--muted);font-size:11px;">${checkedText}</span>
+              </td>
+              <td onclick="event.stopPropagation()">
+                <div class="actions-cell">
+                  <button class="btn btn-primary btn-sm" onclick="viewPublicPrices(${t.id})">详情</button>
+                  <a href="${t.booking_url}" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none;">购票 ↗</a>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join("");
+      } catch (err) {
+        $("publicTableBody").innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);">加载失败，请稍后刷新</td></tr>`;
+      }
+    }
+
+    window.viewPublicPrices = async (id) => {
+      const t = publicTasksCache.find((x) => x.id === id) || cachedTasks.find((x) => x.id === id);
+      if (t) {
+        $("taskDetailSummary").classList.remove("hidden");
+        $("priceModalTitle").textContent = `${t.from_city} → ${t.to_city} 任务详情`;
+        $("detRoute").textContent = `${t.from_city} (${t.from_code}) → ${t.to_city} (${t.to_code}) · ${t.include_transit_visa ? "含过境签" : "免过境签"}`;
+        $("detCreated").textContent = t.created_at ? t.created_at.replace("T", " ") : "暂无";
+        $("detDepart").textContent = t.date_mode === "range" ? `${t.start_date} ~ ${t.end_date}` : t.start_date;
+        $("detTarget").textContent = `≤ ¥${t.target_price}`;
+        $("detLatest").textContent = t.last_lowest_price !== null
+          ? `¥${t.last_lowest_price}（出发日 ${t.last_lowest_date || t.start_date}）`
+          : "暂无";
+        $("detHit").textContent = t.last_hit_price !== null
+          ? `¥${t.last_hit_price}（${(t.last_hit_at || "").replace("T", " ")}）`
+          : "暂无";
+        $("detMsg").textContent = t.last_message ? `最近刷新说明：${t.last_message}` : "";
+        $("detBuyLink").href = t.booking_url || "#";
+      } else {
+        $("taskDetailSummary").classList.add("hidden");
+        $("priceModalTitle").textContent = "最近采集低价明细";
+      }
+      $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">加载中...</td></tr>`;
+      $("priceModal").classList.remove("hidden");
+      try {
+        const resp = await fetch(`/api/public/tasks/${id}/prices?limit=50`);
+        const data = await resp.json();
+        const list = data.records || [];
+        if (!list.length) {
+          $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">暂无采集记录</td></tr>`;
+          return;
+        }
+        $("priceHistoryBody").innerHTML = list.map((r) => `
+          <tr>
+            <td><code>${r.flight_date}</code></td>
+            <td><strong>¥${r.price}</strong></td>
+            <td>
+              ${r.airline || ""} ${r.flight_no || ""}
+              ${r.transit_visa ? `<span class="badge badge-yellow">需过境签</span>` : `<span class="badge badge-green">无需过境签</span>`}
+              <span class="badge badge-gray">${r.source}</span>
+            </td>
+            <td style="color:var(--muted)">${(r.recorded_at || "").replace("T", " ")}</td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        showToast("加载价格明细失败", true);
+      }
+    };
 
     // Cities
     async function loadCities() {
@@ -1084,14 +1294,14 @@
       }
     });
 
+    $("refreshPublicBtn").addEventListener("click", loadPublicTasks);
     $("refreshListBtn").addEventListener("click", loadTasks);
     $("refreshAlertsBtn").addEventListener("click", loadAlerts);
 
-    // Auto refresh tasks list every 30s when on tasks tab
+    // Auto refresh every 30s
     setInterval(() => {
-      if (!$("appView").classList.contains("hidden") && !$("tab-tasks").classList.contains("hidden")) {
-        loadTasks().catch(() => {});
-      }
+      if (activeTab === "public") loadPublicTasks().catch(() => {});
+      if (activeTab === "tasks" && isAdmin) loadTasks().catch(() => {});
     }, 30000);
 
     bootstrap();

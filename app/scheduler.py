@@ -137,6 +137,9 @@ class MonitorScheduler:
                 # Check price threshold
                 target_price = int(task["target_price"])
                 if best_price <= target_price:
+                    updates["last_hit_price"] = best_price
+                    updates["last_hit_at"] = now_iso
+                    updates["last_hit_date"] = best_date
                     should_notify = force_notify
                     if not should_notify:
                         last_notified_at = task.get("last_notified_at") or ""

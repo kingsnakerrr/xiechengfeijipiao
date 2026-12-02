@@ -47,8 +47,35 @@ CITIES = [
     {"name": "曼谷", "code": "BKK", "pinyin": "mangu"},
     {"name": "新加坡", "code": "SIN", "pinyin": "xinjiapo"},
     {"name": "吉隆坡", "code": "KUL", "pinyin": "jilongpo"},
-    {"name": "悉尼", "code": "SYD", "pinyin": "xini"},
+    {"name": "悉尼(澳大利亚)", "code": "SYD", "pinyin": "xini"},
+    {"name": "墨尔本", "code": "MEL", "pinyin": "moerben"},
+    {"name": "奥克兰", "code": "AKL", "pinyin": "aokelan"},
+    {"name": "悉尼(加拿大)", "code": "YQY", "pinyin": "xinijianada"},
+    {"name": "多伦多", "code": "YYZ", "pinyin": "duolunduo"},
+    {"name": "温哥华", "code": "YVR", "pinyin": "wengehua"},
+    {"name": "蒙特利尔", "code": "YUL", "pinyin": "mengtelier"},
+    {"name": "哈利法克斯", "code": "YHZ", "pinyin": "halifakesi"},
+    {"name": "卡尔加里", "code": "YYC", "pinyin": "kaerjiali"},
+    {"name": "渥太华", "code": "YOW", "pinyin": "wotaihua"},
     {"name": "伦敦", "code": "LON", "pinyin": "lundun"},
+    {"name": "巴黎", "code": "PAR", "pinyin": "bali"},
+    {"name": "法兰克福", "code": "FRA", "pinyin": "falankefu"},
+    {"name": "阿姆斯特丹", "code": "AMS", "pinyin": "amusitedan"},
     {"name": "纽约", "code": "NYC", "pinyin": "niuyue"},
     {"name": "洛杉矶", "code": "LAX", "pinyin": "luoshanji"},
+    {"name": "旧金山", "code": "SFO", "pinyin": "jiujinshan"},
+    {"name": "西雅图", "code": "SEA", "pinyin": "xiyatu"},
+    {"name": "芝加哥", "code": "CHI", "pinyin": "zhijiage"},
+    {"name": "迪拜", "code": "DXB", "pinyin": "dibai"},
+    {"name": "多哈", "code": "DOH", "pinyin": "duoha"},
+    {"name": "伊斯坦布尔", "code": "IST", "pinyin": "yisitanbuer"},
 ]
+
+CITY_CODE_MAP = {c["code"].upper(): c["name"] for c in CITIES}
+
+
+def resolve_city_name(code: str, fallback: str = "") -> str:
+    code_up = (code or "").strip().upper()
+    if fallback and fallback.strip().upper() != code_up:
+        return fallback.strip()
+    return CITY_CODE_MAP.get(code_up, fallback or code_up)

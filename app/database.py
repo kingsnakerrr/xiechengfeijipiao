@@ -107,6 +107,9 @@ def init_db() -> Optional[Tuple[str, str]]:
                 last_notified_at TEXT DEFAULT '',
                 last_notified_price INTEGER DEFAULT NULL,
                 last_reported_at TEXT DEFAULT '',
+                last_hit_price INTEGER DEFAULT NULL,
+                last_hit_at TEXT DEFAULT '',
+                last_hit_date TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -146,12 +149,26 @@ def init_db() -> Optional[Tuple[str, str]]:
             "ALTER TABLE tasks ADD COLUMN include_transit_visa INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN report_interval_minutes INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN last_reported_at TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN last_hit_price INTEGER DEFAULT NULL",
+            "ALTER TABLE tasks ADD COLUMN last_hit_at TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN last_hit_date TEXT DEFAULT ''",
             "ALTER TABLE price_records ADD COLUMN transit_visa INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 conn.execute(alter_sql)
             except sqlite3.OperationalError:
                 pass
+
+        # Backfill last_hit from historical last_notified if present
+        conn.execute(
+            """
+            UPDATE tasks
+            SET last_hit_price = last_notified_price,
+                last_hit_at = last_notified_at,
+                last_hit_date = COALESCE(NULLIF(last_lowest_date, ''), start_date)
+            WHERE last_hit_price IS NULL AND last_notified_price IS NOT NULL
+            """
+        )
 
         # Ensure session secret exists
         if not _get_setting(conn, "session_secret"):
@@ -311,6 +328,7 @@ def update_task(task_id: int, fields: Dict[str, Any]) -> bool:
         "last_checked_at", "last_status", "last_message",
         "last_lowest_price", "last_lowest_date",
         "last_notified_at", "last_notified_price", "last_reported_at",
+        "last_hit_price", "last_hit_at", "last_hit_date",
     }
     filtered = {k: v for k, v in fields.items() if k in allowed}
     if not filtered:

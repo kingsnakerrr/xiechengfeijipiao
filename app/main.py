@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .cities import CITIES
+from .cities import CITIES, resolve_city_name
 from .ctrip import build_ctrip_booking_url
 from .database import (
     INIT_CRED_FILE,
@@ -179,6 +179,53 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/api/public/tasks")
+async def api_public_tasks():
+    """Public read-only flight monitor board (no login required, no secrets)."""
+    tasks = list_tasks()
+    public_list = []
+    for t in tasks:
+        d = t.get("last_lowest_date") or t["start_date"]
+        from_cn = resolve_city_name(t["from_code"], t["from_city"])
+        to_cn = resolve_city_name(t["to_code"], t["to_city"])
+        public_list.append(
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "from_city": from_cn,
+                "from_code": t["from_code"],
+                "to_city": to_cn,
+                "to_code": t["to_code"],
+                "date_mode": t["date_mode"],
+                "start_date": t["start_date"],
+                "end_date": t["end_date"],
+                "target_price": t["target_price"],
+                "include_transit_visa": bool(t.get("include_transit_visa", 0)),
+                "interval_seconds": t["interval_seconds"],
+                "report_interval_minutes": t.get("report_interval_minutes", 0),
+                "enabled": bool(t["enabled"]),
+                "created_at": t.get("created_at") or "",
+                "last_checked_at": t.get("last_checked_at") or "",
+                "last_status": t.get("last_status") or "idle",
+                "last_message": t.get("last_message") or "",
+                "last_lowest_price": t.get("last_lowest_price"),
+                "last_lowest_date": t.get("last_lowest_date") or "",
+                "last_hit_price": t.get("last_hit_price"),
+                "last_hit_at": t.get("last_hit_at") or "",
+                "last_hit_date": t.get("last_hit_date") or "",
+                "booking_url": build_ctrip_booking_url(t["from_code"], t["to_code"], d),
+            }
+        )
+    return {"tasks": public_list}
+
+
+@app.get("/api/public/tasks/{task_id}/prices")
+async def api_public_task_prices(task_id: int, limit: int = 50):
+    if not get_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return {"records": get_price_records(task_id, limit=min(limit, 100))}
+
+
 @app.post("/api/login")
 async def login(req: LoginRequest, response: Response):
     stored_user = get_setting("admin_username")
@@ -218,6 +265,8 @@ async def api_list_tasks(_user: str = Depends(require_auth)):
     tasks = list_tasks()
     for t in tasks:
         d = t.get("last_lowest_date") or t["start_date"]
+        t["from_city"] = resolve_city_name(t["from_code"], t["from_city"])
+        t["to_city"] = resolve_city_name(t["to_code"], t["to_city"])
         t["booking_url"] = build_ctrip_booking_url(t["from_code"], t["to_code"], d)
     return {"tasks": tasks}
 

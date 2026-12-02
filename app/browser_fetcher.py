@@ -17,25 +17,56 @@ logger = logging.getLogger("browser_fetcher")
 _BROWSER_LOCK = asyncio.Lock()
 
 # JS snippet to inspect flight cards, loading state, and transit-visa tags
+# Works across both Ctrip domestic & international flight layouts
 _EXTRACT_JS = """
 () => {
   const bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
   const captchaKeywords = ['安全验证', '拖动滑块', '请完成验证', '人机验证', '行为验证'];
   const hasCaptcha = captchaKeywords.some(k => bodyText.includes(k));
 
-  const loadingKeywords = ['正在为您搜索', '正在实时搜索', '正在搜索更多', '更多低价航班加载中', '正在加载'];
+  const loadingKeywords = ['正在为您搜索', '正在实时搜索', '正在搜索更多', '更多低价航班加载中', '正在加载', 'Searching'];
   const hasLoadingText = loadingKeywords.some(k => bodyText.includes(k));
   const progressBar = document.querySelector(
-    '.loading-bar, .search-loading, [class*="progress-bar"], [class*="loading-progress"], .flight-list-loading'
+    '.loading-bar, .search-loading, [class*="progress-bar"], [class*="loading-progress"], .flight-list-loading, [class*="ProgressBar"]'
   );
   const isLoading = hasLoadingText || Boolean(progressBar && progressBar.offsetParent !== null);
 
-  // Locate flight item cards across Ctrip domestic & international layouts
+  function parseCardText(text) {
+    if (!text) return null;
+    // Extract price (e.g. ¥1280 or ￥1,280)
+    const priceMatch = text.match(/[¥￥]\\s*([\\d,]{2,7})/);
+    if (!priceMatch) return null;
+    const price = parseInt(priceMatch[1].replace(/,/g, ''), 10);
+    if (!price || price < 50 || price > 500000) return null;
+
+    // Detect transit visa requirement without false positives on "无需过境签" / "免过境签"
+    const cleaned = text
+      .replace(/无需过境签/g, '')
+      .replace(/免过境签/g, '')
+      .replace(/免签过境/g, '')
+      .replace(/不需要过境签/g, '');
+    const requiresTransitVisa = /过境签|过境签证|需办理.*签证|需签证|transit\\s*visa/i.test(cleaned);
+
+    const flightNoMatch = text.match(/\\b([A-Z0-9]{2}\\d{3,4})\\b/);
+    const lines = text.split('\\n').map(s => s.trim()).filter(Boolean);
+    const airline = lines.length > 0 ? lines[0].slice(0, 28) : '';
+
+    return {
+      price,
+      airline,
+      flight_no: flightNoMatch ? flightNoMatch[1] : '',
+      transit_visa: requiresTransitVisa
+    };
+  }
+
+  // 1) Try known Ctrip domestic & international flight card selectors
   const selectors = [
     '.flight-box',
     '.flight-item',
     '[class*="flight-item"]',
     '[class*="FlightItem"]',
+    '[class*="flight-row"]',
+    '[class*="flight_item"]',
     '[data-testid*="flight"]'
   ];
   let cards = [];
@@ -49,40 +80,43 @@ _EXTRACT_JS = """
 
   const flights = [];
   for (const card of cards) {
-    const text = (card.innerText || '').trim();
-    if (!text) continue;
+    const parsed = parseCardText((card.innerText || '').trim());
+    if (parsed) flights.push(parsed);
+  }
 
-    // Extract price (e.g. ¥1280 or ￥1,280)
-    const priceMatch = text.match(/[¥￥]\\s*([\\d,]{2,7})/);
-    if (!priceMatch) continue;
-    const price = parseInt(priceMatch[1].replace(/,/g, ''), 10);
-    if (!price || price < 50 || price > 500000) continue;
+  // 2) Smart fallback for hashed/new international Ctrip layouts:
+  //    Find price elements containing ¥/￥ whose ancestor card also has HH:MM flight times
+  if (flights.length === 0) {
+    const seen = new Set();
+    const allEls = Array.from(document.querySelectorAll('span, div, dfn, strong, p'));
+    for (const el of allEls) {
+      if (el.children.length > 2) continue;
+      const t = (el.innerText || '').trim();
+      if (!/^[¥￥]\\s*[\\d,]{3,7}$/.test(t)) continue;
 
-    // Detect transit visa requirement without false positives on "无需过境签" / "免过境签"
-    const cleaned = text
-      .replace(/无需过境签/g, '')
-      .replace(/免过境签/g, '')
-      .replace(/免签过境/g, '')
-      .replace(/不需要过境签/g, '');
-    const requiresTransitVisa = /过境签|过境签证|需办理.*签证|需签证|transit\\s*visa/i.test(cleaned);
-
-    // Best-effort airline & flight number extraction
-    const flightNoMatch = text.match(/\\b([A-Z0-9]{2}\\d{3,4})\\b/);
-    const lines = text.split('\\n').map(s => s.trim()).filter(Boolean);
-    const airline = lines.length > 0 ? lines[0].slice(0, 24) : '';
-
-    flights.push({
-      price,
-      airline,
-      flight_no: flightNoMatch ? flightNoMatch[1] : '',
-      transit_visa: requiresTransitVisa
-    });
+      // Walk up 2..6 levels to locate the flight card container
+      let parent = el.parentElement;
+      for (let depth = 0; depth < 6 && parent; depth++) {
+        const pt = (parent.innerText || '').trim();
+        if (pt.length > 35 && pt.length < 900 && /\\b\\d{2}:\\d{2}\\b/.test(pt)) {
+          if (!seen.has(parent)) {
+            seen.add(parent);
+            const parsed = parseCardText(pt);
+            if (parsed) flights.push(parsed);
+          }
+          break;
+        }
+        parent = parent.parentElement;
+      }
+    }
   }
 
   return {
     hasCaptcha,
     isLoading,
-    cardCount: cards.length,
+    cardCount: cards.length || flights.length,
+    title: document.title || '',
+    url: location.href || '',
     flights
   };
 }
@@ -195,6 +229,7 @@ async def fetch_ctrip_via_browser(
                         latest_filtered_out = 0
 
                         # Poll until progressive refresh settles or max_wait_seconds elapses
+                        last_page_title = ""
                         while (time.monotonic() - start_ts) < max_wait_seconds:
                             await asyncio.sleep(2.0)
                             try:
@@ -202,6 +237,7 @@ async def fetch_ctrip_via_browser(
                             except Exception:
                                 continue
 
+                            last_page_title = snap.get("title") or last_page_title
                             if snap.get("hasCaptcha"):
                                 return (
                                     "rate_limited",
@@ -268,7 +304,7 @@ async def fetch_ctrip_via_browser(
             return "error", f"浏览器抓取异常: {exc}", []
 
     if not records:
-        extra = f"（已过滤 {filtered_out_total} 个需过境签航班）" if filtered_out_total > 0 else ""
+        extra = f"（已过滤 {filtered_out_total} 个需过境签航班）" if filtered_out_total > 0 else "（可能当日无航班、或服务器IP访问携程需配置Cookie/代理）"
         return (
             "empty",
             f"浏览器等待刷新完成但未获取到符合条件的机票{extra}",
