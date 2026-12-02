@@ -16,6 +16,7 @@ from .database import (
     list_tasks,
     update_task,
 )
+from .proxy_manager import proxy_manager
 from .telegram_bot import (
     format_periodic_report_message,
     format_price_alert_message,
@@ -92,7 +93,14 @@ class MonitorScheduler:
         try:
             settings = get_all_settings()
             cookie = settings.get("ctrip_cookie", "")
-            proxy = settings.get("ctrip_proxy", "")
+            raw_proxy = settings.get("ctrip_proxy", "")
+            try:
+                proxy = await proxy_manager.resolve_proxy_url(raw_proxy)
+            except Exception as proxy_exc:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                msg = f"代理初始化失败: {proxy_exc}"
+                update_task(task_id, {"last_checked_at": now_iso, "last_status": "error", "last_message": msg})
+                return {"ok": False, "status": "error", "message": msg}
             demo_mode = settings.get("demo_mode", "0") == "1"
             fetch_engine = settings.get("fetch_engine", "browser")
             browser_max_wait = int(settings.get("browser_max_wait_seconds", "35") or "35")
@@ -171,7 +179,7 @@ class MonitorScheduler:
                                 source=best.get("source", "ctrip"),
                                 transit_visa=bool(best.get("transit_visa", False)),
                             )
-                            ok, detail = await send_telegram_message(bot_token, channel_id, text, proxy)
+                            ok, detail = await send_telegram_message(bot_token, channel_id, text)
                             notified = ok
                             notify_detail = detail
                             add_alert_log(
@@ -227,7 +235,7 @@ class MonitorScheduler:
                                 source=best.get("source", "ctrip"),
                                 transit_visa=bool(best.get("transit_visa", False)),
                             )
-                            ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text, proxy)
+                            ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text)
                             notified = ok_rep
                             notify_detail = f"定时播报: {rep_detail}"
                             add_alert_log(

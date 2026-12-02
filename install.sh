@@ -69,6 +69,23 @@ python3 -m venv "${INSTALL_DIR}/.venv"
 "${INSTALL_DIR}/.venv/bin/pip" install -r "${INSTALL_DIR}/requirements.txt"
 "${INSTALL_DIR}/.venv/bin/playwright" install chromium --with-deps || "${INSTALL_DIR}/.venv/bin/playwright" install chromium
 
+if ! command -v sing-box >/dev/null 2>&1; then
+  log_info "安装 sing-box（用于直接识别 ss:// / SS-2022 代理节点）..."
+  ARCH="$(uname -m)"
+  case "${ARCH}" in
+    x86_64|amd64) SB_ARCH="amd64" ;;
+    aarch64|arm64) SB_ARCH="arm64" ;;
+    *) SB_ARCH="amd64" ;;
+  esac
+  SB_VER="1.11.4"
+  curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-${SB_ARCH}.tar.gz" -o /tmp/sing-box.tar.gz \
+    && tar -xzf /tmp/sing-box.tar.gz -C /tmp \
+    && mv "/tmp/sing-box-${SB_VER}-linux-${SB_ARCH}/sing-box" /usr/local/bin/sing-box \
+    && chmod +x /usr/local/bin/sing-box \
+    && rm -rf /tmp/sing-box.tar.gz "/tmp/sing-box-${SB_VER}-linux-${SB_ARCH}" \
+    || log_warn "sing-box 自动安装失败，如需使用 ss:// 节点请手动安装 sing-box"
+fi
+
 log_info "4/5 配置 systemd 后台常驻服务 (${SERVICE_NAME})..."
 cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]

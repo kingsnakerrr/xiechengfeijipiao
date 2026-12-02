@@ -478,9 +478,9 @@
             </div>
             <div class="form-grid">
               <div class="field">
-                <label>HTTP/SOCKS5 代理（可选，支持带账号密码）</label>
-                <input type="text" id="setProxy" placeholder="例如 socks5://用户名:密码@IP:端口 或 http://IP:端口" />
-                <small>支持带账号密码的 SOCKS5（自动本地桥接）与 HTTP 代理</small>
+                <label>携程专用代理（支持 ss:// 节点、SOCKS5、HTTP）</label>
+                <input type="text" id="setProxy" placeholder="支持粘贴 ss://... 或 socks5://用户:密码@IP:端口 或 http://IP:端口" />
+                <small>直接粘贴 SS / SS-2022 节点链接自动识别启动；仅用于抓携程，不影响 TG 推送</small>
               </div>
               <div class="field">
                 <label>自定义携程 Cookie（可选）</label>
@@ -496,6 +496,7 @@
 
             <div style="display:flex; gap:10px; margin-top:16px; flex-wrap:wrap;">
               <button type="submit" class="btn btn-primary">保存设置</button>
+              <button type="button" class="btn btn-outline" id="testProxyBtn">🌐 测试代理是否连通携程</button>
               <button type="button" class="btn btn-success" id="testTgBtn">验证 Bot 并发送测试消息到频道</button>
             </div>
           </form>
@@ -630,9 +631,12 @@
           <div><span style="color:var(--muted)">最近命中低价：</span><span id="detHit"></span></div>
         </div>
         <div id="detMsg" style="margin-top:8px; font-size:12px; color:var(--muted);"></div>
-        <div style="margin-top:12px;">
-          <a id="detBuyLink" href="#" target="_blank" class="btn btn-primary" style="width:100%; text-decoration:none;">
-            🛒 前往携程直接购买最新最低价航班 ↗
+        <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
+          <a id="detBuyLatestLink" href="#" target="_blank" class="btn btn-primary" style="flex:1; min-width:200px; text-decoration:none;">
+            🛒 购买最新低价航班 ↗
+          </a>
+          <a id="detBuyHitLink" href="#" target="_blank" class="btn btn-success hidden" style="flex:1; min-width:200px; text-decoration:none;">
+            🎯 购买最近命中目标低价航班 ↗
           </a>
         </div>
       </div>
@@ -808,13 +812,15 @@
             const isHitNow = t.last_lowest_price <= t.target_price;
             latestHtml = `<span class="${isHitNow ? "price-hit" : "price-normal"}">¥${t.last_lowest_price}</span>`
               + (isHitNow ? ` <span class="badge badge-green">达标</span>` : "")
-              + `<br><span style="color:var(--muted);font-size:11px;">出发日: ${t.last_lowest_date || t.start_date}</span>`;
+              + `<br><span style="color:var(--muted);font-size:11px;">出发日: ${t.last_lowest_date || t.start_date}</span>`
+              + ` <a href="${t.booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>`;
           }
 
           let hitHtml = `<span style="color:var(--muted)">暂无</span>`;
           if (t.last_hit_price !== null) {
             const hitTime = t.last_hit_at ? t.last_hit_at.replace("T", " ") : "";
             hitHtml = `<span class="price-hit">¥${t.last_hit_price}</span>`
+              + (t.hit_booking_url ? ` <a href="${t.hit_booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>` : "")
               + `<br><span style="color:var(--muted);font-size:11px;">${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}</span>`;
           }
 
@@ -864,7 +870,13 @@
           ? `¥${t.last_hit_price}（${(t.last_hit_at || "").replace("T", " ")}）`
           : "暂无";
         $("detMsg").textContent = t.last_message ? `最近刷新说明：${t.last_message}` : "";
-        $("detBuyLink").href = t.booking_url || "#";
+        $("detBuyLatestLink").href = t.booking_url || "#";
+        if (t.last_hit_price !== null && t.hit_booking_url) {
+          $("detBuyHitLink").href = t.hit_booking_url;
+          $("detBuyHitLink").classList.remove("hidden");
+        } else {
+          $("detBuyHitLink").classList.add("hidden");
+        }
       } else {
         $("taskDetailSummary").classList.add("hidden");
         $("priceModalTitle").textContent = "最近采集低价明细";
@@ -1253,6 +1265,21 @@
         });
         showToast("设置已保存");
         await loadSettings();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("testProxyBtn").addEventListener("click", async () => {
+      showToast("正在测试代理连通性及携程访问状态...");
+      try {
+        const res = await api("/api/settings/test-proxy", {
+          method: "POST",
+          body: JSON.stringify({
+            ctrip_proxy: $("setProxy").value.trim(),
+          }),
+        });
+        showToast(res.message, !res.ok);
       } catch (err) {
         showToast(err.message, true);
       }

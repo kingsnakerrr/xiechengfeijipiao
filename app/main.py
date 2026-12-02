@@ -32,6 +32,7 @@ from .database import (
     verify_password,
     verify_session_token,
 )
+from .proxy_manager import proxy_manager
 from .scheduler import MonitorScheduler
 from .telegram_bot import (
     TelegramCommandPoller,
@@ -80,6 +81,7 @@ async def lifespan(_app: FastAPI):
     finally:
         await scheduler.stop()
         await tg_poller.stop()
+        await proxy_manager.stop()
 
 
 app = FastAPI(title="携程低价机票监控系统", lifespan=lifespan)
@@ -164,6 +166,10 @@ class TestTelegramRequest(BaseModel):
     tg_admin_id: Optional[str] = None
 
 
+class TestProxyRequest(BaseModel):
+    ctrip_proxy: Optional[str] = None
+
+
 # ---------- Routes ----------
 
 @app.get("/")
@@ -214,6 +220,11 @@ async def api_public_tasks():
                 "last_hit_at": t.get("last_hit_at") or "",
                 "last_hit_date": t.get("last_hit_date") or "",
                 "booking_url": build_ctrip_booking_url(t["from_code"], t["to_code"], d),
+                "hit_booking_url": (
+                    build_ctrip_booking_url(t["from_code"], t["to_code"], t.get("last_hit_date") or t["start_date"])
+                    if t.get("last_hit_price") is not None
+                    else ""
+                ),
             }
         )
     return {"tasks": public_list}
@@ -387,7 +398,7 @@ async def api_test_telegram(req: TestTelegramRequest, _user: str = Depends(requi
     token = (req.tg_bot_token if req.tg_bot_token is not None else s.get("tg_bot_token", "")).strip()
     channel_id = (req.tg_channel_id if req.tg_channel_id is not None else s.get("tg_channel_id", "")).strip()
     admin_id = (req.tg_admin_id if req.tg_admin_id is not None else s.get("tg_admin_id", "")).strip()
-    proxy = s.get("ctrip_proxy", "").strip()
+    proxy = ""
 
     ok_bot, bot_msg, bot_info = await verify_bot_token(token, proxy)
     if not ok_bot:
@@ -413,6 +424,56 @@ async def api_test_telegram(req: TestTelegramRequest, _user: str = Depends(requi
         "bot_id": bot_id,
         "bot_username": bot_username,
     }
+
+
+@app.post("/api/settings/test-proxy")
+async def api_test_proxy(req: TestProxyRequest, _user: str = Depends(require_auth)):
+    import httpx
+
+    s = get_all_settings()
+    raw_proxy = (req.ctrip_proxy if req.ctrip_proxy is not None else s.get("ctrip_proxy", "")).strip()
+    if not raw_proxy:
+        return {"ok": False, "message": "请先填写代理地址（支持 ss://、socks5://、http://）"}
+
+    try:
+        proxy = await proxy_manager.resolve_proxy_url(raw_proxy)
+    except Exception as exc:
+        return {"ok": False, "message": f"代理节点解析/启动失败: {exc}"}
+
+    kwargs: Dict[str, Any] = {
+        "proxy": proxy,
+        "timeout": httpx.Timeout(15.0, connect=10.0),
+        "follow_redirects": True,
+        "headers": {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
+        },
+    }
+    try:
+        async with httpx.AsyncClient(**kwargs) as client:
+            ip_resp = await client.get("https://api.ipify.org?format=json")
+            exit_ip = ip_resp.json().get("ip", "未知") if ip_resp.status_code == 200 else f"HTTP {ip_resp.status_code}"
+
+            ctrip_resp = await client.get("https://flights.ctrip.com/online/list/oneway-bjs-sha")
+            body_low = (ctrip_resp.text or "")[:1500].lower()
+            if ctrip_resp.status_code in (403, 429, 432) or "whaleguard" in body_low or "blockid" in body_low:
+                return {
+                    "ok": False,
+                    "message": f"代理连通 (出口 IP: {exit_ip})，但该 IP 被携程防火墙拦截 (HTTP {ctrip_resp.status_code} WhaleGuard)，请更换国内/住宅代理",
+                }
+            return {
+                "ok": True,
+                "message": f"代理连通正常！出口 IP: {exit_ip}；携程机票页访问正常 (HTTP {ctrip_resp.status_code})",
+            }
+    except ImportError:
+        return {
+            "ok": False,
+            "message": "缺少 SOCKS 依赖，请在服务器执行 .venv/bin/pip install httpx[socks] 后重启服务",
+        }
+    except Exception as exc:
+        return {"ok": False, "message": f"代理连接失败: {exc}"}
 
 
 @app.post("/api/settings/change-password")
