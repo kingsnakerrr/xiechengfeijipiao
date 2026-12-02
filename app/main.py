@@ -1,0 +1,396 @@
+"""
+FastAPI web server for Ctrip Low-Price Flight Monitor.
+"""
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .cities import CITIES
+from .ctrip import build_ctrip_booking_url
+from .database import (
+    INIT_CRED_FILE,
+    create_session_token,
+    create_task,
+    delete_task,
+    get_all_settings,
+    get_price_records,
+    get_setting,
+    get_task,
+    hash_password,
+    init_db,
+    list_alert_logs,
+    list_tasks,
+    update_settings,
+    update_task,
+    verify_password,
+    verify_session_token,
+)
+from .scheduler import MonitorScheduler
+from .telegram_bot import (
+    TelegramCommandPoller,
+    extract_bot_id_from_token,
+    send_telegram_message,
+    verify_bot_token,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("ctrip_monitor")
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+
+scheduler = MonitorScheduler()
+tg_poller = TelegramCommandPoller()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    created_creds = init_db()
+    if created_creds:
+        rand_user, rand_pass = created_creds
+        banner = (
+            "\n" + "=" * 64 + "\n"
+            "  ✈️  携程低价机票监控系统 - 首次启动初始随机登录凭据\n"
+            + "-" * 64 + "\n"
+            f"  默认账号: {rand_user}\n"
+            f"  默认密码: {rand_pass}\n"
+            f"  凭据文件: {INIT_CRED_FILE}\n"
+            "  提示: 请登录后在「系统设置」中修改密码。\n"
+            + "=" * 64 + "\n"
+        )
+        print(banner, flush=True)
+        logger.info("Initial random credentials generated and saved to %s", INIT_CRED_FILE)
+    else:
+        logger.info("Loaded existing database and admin credentials.")
+
+    scheduler.start()
+    tg_poller.start()
+    try:
+        yield
+    finally:
+        await scheduler.stop()
+        await tg_poller.stop()
+
+
+app = FastAPI(title="携程低价机票监控系统", lifespan=lifespan)
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+# ---------- Auth Dependency ----------
+
+def require_auth(session_token: Optional[str] = Cookie(default=None)) -> str:
+    username = verify_session_token(session_token)
+    if not username:
+        raise HTTPException(status_code=401, detail="未登录或登录已过期")
+    return username
+
+
+# ---------- Pydantic Models ----------
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class TaskCreateRequest(BaseModel):
+    name: str = ""
+    from_city: str
+    from_code: str = Field(..., min_length=3, max_length=4)
+    to_city: str
+    to_code: str = Field(..., min_length=3, max_length=4)
+    date_mode: str = Field("single", pattern="^(single|range)$")
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: Optional[str] = None
+    target_price: int = Field(..., ge=1, le=999999)
+    interval_seconds: int = Field(300, ge=30, le=86400)
+    cooldown_minutes: int = Field(60, ge=1, le=10080)
+    include_transit_visa: bool = False
+    enabled: bool = True
+
+
+class TaskUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    from_city: Optional[str] = None
+    from_code: Optional[str] = None
+    to_city: Optional[str] = None
+    to_code: Optional[str] = None
+    date_mode: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    target_price: Optional[int] = None
+    interval_seconds: Optional[int] = None
+    cooldown_minutes: Optional[int] = None
+    include_transit_visa: Optional[bool] = None
+    enabled: Optional[bool] = None
+
+
+class SettingsUpdateRequest(BaseModel):
+    tg_bot_token: Optional[str] = None
+    tg_bot_id: Optional[str] = None
+    tg_channel_id: Optional[str] = None
+    tg_admin_id: Optional[str] = None
+    tg_enable_bot_commands: Optional[bool] = None
+    ctrip_cookie: Optional[str] = None
+    ctrip_proxy: Optional[str] = None
+    fetch_engine: Optional[str] = Field(default=None, pattern="^(browser|api)$")
+    browser_max_wait_seconds: Optional[int] = Field(default=None, ge=10, le=120)
+    browser_stable_seconds: Optional[int] = Field(default=None, ge=3, le=30)
+    demo_mode: Optional[bool] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_username: Optional[str] = None
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class TestTelegramRequest(BaseModel):
+    tg_bot_token: Optional[str] = None
+    tg_channel_id: Optional[str] = None
+    tg_admin_id: Optional[str] = None
+
+
+# ---------- Routes ----------
+
+@app.get("/")
+async def index():
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        return JSONResponse({"error": "Frontend index.html not found"}, status_code=404)
+    return FileResponse(str(index_file))
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok"}
+
+
+@app.post("/api/login")
+async def login(req: LoginRequest, response: Response):
+    stored_user = get_setting("admin_username")
+    stored_hash = get_setting("admin_password_hash")
+    if req.username.strip() != stored_user or not verify_password(req.password, stored_hash):
+        raise HTTPException(status_code=401, detail="账号或密码错误")
+
+    token = create_session_token(stored_user)
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=86400 * 7,
+    )
+    return {"ok": True, "username": stored_user}
+
+
+@app.post("/api/logout")
+async def logout(response: Response):
+    response.delete_cookie("session_token")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me(username: str = Depends(require_auth)):
+    return {"username": username}
+
+
+@app.get("/api/cities")
+async def get_cities(_user: str = Depends(require_auth)):
+    return {"cities": CITIES}
+
+
+@app.get("/api/tasks")
+async def api_list_tasks(_user: str = Depends(require_auth)):
+    tasks = list_tasks()
+    for t in tasks:
+        d = t.get("last_lowest_date") or t["start_date"]
+        t["booking_url"] = build_ctrip_booking_url(t["from_code"], t["to_code"], d)
+    return {"tasks": tasks}
+
+
+@app.post("/api/tasks")
+async def api_create_task(req: TaskCreateRequest, _user: str = Depends(require_auth)):
+    data = req.model_dump()
+    if data["date_mode"] == "single" or not data.get("end_date"):
+        data["end_date"] = data["start_date"]
+    task_id = create_task(data)
+    return {"ok": True, "id": task_id, "task": get_task(task_id)}
+
+
+@app.put("/api/tasks/{task_id}")
+async def api_update_task(task_id: int, req: TaskUpdateRequest, _user: str = Depends(require_auth)):
+    existing = get_task(task_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    updates: Dict[str, Any] = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "enabled" in updates:
+        updates["enabled"] = 1 if updates["enabled"] else 0
+    if "include_transit_visa" in updates:
+        updates["include_transit_visa"] = 1 if updates["include_transit_visa"] else 0
+    if "from_code" in updates:
+        updates["from_code"] = updates["from_code"].upper()
+    if "to_code" in updates:
+        updates["to_code"] = updates["to_code"].upper()
+    if updates.get("date_mode") == "single":
+        updates["end_date"] = updates.get("start_date", existing["start_date"])
+    update_task(task_id, updates)
+    return {"ok": True, "task": get_task(task_id)}
+
+
+@app.delete("/api/tasks/{task_id}")
+async def api_delete_task(task_id: int, _user: str = Depends(require_auth)):
+    if not delete_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/check")
+async def api_check_task(task_id: int, force_notify: bool = False, _user: str = Depends(require_auth)):
+    if not get_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在")
+    result = await scheduler.check_task(task_id, force_notify=force_notify)
+    return result
+
+
+@app.get("/api/tasks/{task_id}/prices")
+async def api_task_prices(task_id: int, limit: int = 100, _user: str = Depends(require_auth)):
+    if not get_task(task_id):
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return {"records": get_price_records(task_id, limit=min(limit, 300))}
+
+
+@app.get("/api/alerts")
+async def api_list_alerts(limit: int = 50, _user: str = Depends(require_auth)):
+    return {"alerts": list_alert_logs(limit=min(limit, 200))}
+
+
+@app.get("/api/settings")
+async def api_get_settings(_user: str = Depends(require_auth)):
+    s = get_all_settings()
+    return {
+        "admin_username": s.get("admin_username", ""),
+        "tg_bot_token": s.get("tg_bot_token", ""),
+        "tg_bot_id": s.get("tg_bot_id", ""),
+        "tg_channel_id": s.get("tg_channel_id", ""),
+        "tg_admin_id": s.get("tg_admin_id", ""),
+        "tg_enable_bot_commands": s.get("tg_enable_bot_commands", "1") == "1",
+        "ctrip_cookie": s.get("ctrip_cookie", ""),
+        "ctrip_proxy": s.get("ctrip_proxy", ""),
+        "fetch_engine": s.get("fetch_engine", "browser"),
+        "browser_max_wait_seconds": int(s.get("browser_max_wait_seconds", "35") or "35"),
+        "browser_stable_seconds": int(s.get("browser_stable_seconds", "8") or "8"),
+        "demo_mode": s.get("demo_mode", "0") == "1",
+    }
+
+
+@app.put("/api/settings")
+async def api_update_settings(req: SettingsUpdateRequest, _user: str = Depends(require_auth)):
+    updates: Dict[str, str] = {}
+    if req.tg_bot_token is not None:
+        token = req.tg_bot_token.strip()
+        updates["tg_bot_token"] = token
+        extracted_id = extract_bot_id_from_token(token)
+        if extracted_id and not (req.tg_bot_id and req.tg_bot_id.strip()):
+            updates["tg_bot_id"] = extracted_id
+    if req.tg_bot_id is not None and req.tg_bot_id.strip():
+        updates["tg_bot_id"] = req.tg_bot_id.strip()
+    if req.tg_channel_id is not None:
+        updates["tg_channel_id"] = req.tg_channel_id.strip()
+    if req.tg_admin_id is not None:
+        updates["tg_admin_id"] = req.tg_admin_id.strip()
+    if req.tg_enable_bot_commands is not None:
+        updates["tg_enable_bot_commands"] = "1" if req.tg_enable_bot_commands else "0"
+    if req.ctrip_cookie is not None:
+        updates["ctrip_cookie"] = req.ctrip_cookie.strip()
+    if req.ctrip_proxy is not None:
+        updates["ctrip_proxy"] = req.ctrip_proxy.strip()
+    if req.fetch_engine is not None:
+        updates["fetch_engine"] = req.fetch_engine
+    if req.browser_max_wait_seconds is not None:
+        updates["browser_max_wait_seconds"] = str(req.browser_max_wait_seconds)
+    if req.browser_stable_seconds is not None:
+        updates["browser_stable_seconds"] = str(req.browser_stable_seconds)
+    if req.demo_mode is not None:
+        updates["demo_mode"] = "1" if req.demo_mode else "0"
+
+    if updates:
+        update_settings(updates)
+    return {"ok": True, "saved": list(updates.keys())}
+
+
+@app.post("/api/settings/test-telegram")
+async def api_test_telegram(req: TestTelegramRequest, _user: str = Depends(require_auth)):
+    s = get_all_settings()
+    token = (req.tg_bot_token if req.tg_bot_token is not None else s.get("tg_bot_token", "")).strip()
+    channel_id = (req.tg_channel_id if req.tg_channel_id is not None else s.get("tg_channel_id", "")).strip()
+    admin_id = (req.tg_admin_id if req.tg_admin_id is not None else s.get("tg_admin_id", "")).strip()
+    proxy = s.get("ctrip_proxy", "").strip()
+
+    ok_bot, bot_msg, bot_info = await verify_bot_token(token, proxy)
+    if not ok_bot:
+        return {"ok": False, "message": bot_msg}
+
+    bot_id = str(bot_info.get("id", "")) if bot_info else extract_bot_id_from_token(token)
+    bot_username = bot_info.get("username", "") if bot_info else ""
+    if bot_id:
+        update_settings({"tg_bot_id": bot_id})
+
+    test_text = (
+        "✅ <b>携程低价机票监控 - 测试通知</b>\n\n"
+        f"🤖 机器人: @{bot_username} (ID: <code>{bot_id}</code>)\n"
+        f"📢 接收频道: <code>{channel_id}</code>\n"
+        f"👤 管理员 ID: <code>{admin_id or '未设置'}</code>\n"
+        "当监控到低于目标价格的机票时，系统会自动推送消息到此频道！"
+    )
+
+    ok_send, send_msg = await send_telegram_message(token, channel_id, test_text, proxy)
+    return {
+        "ok": ok_send,
+        "message": f"Bot 验证成功 (@{bot_username})；频道消息：{send_msg}",
+        "bot_id": bot_id,
+        "bot_username": bot_username,
+    }
+
+
+@app.post("/api/settings/change-password")
+async def api_change_password(
+    req: ChangePasswordRequest,
+    response: Response,
+    current_user: str = Depends(require_auth),
+):
+    stored_hash = get_setting("admin_password_hash")
+    if not verify_password(req.current_password, stored_hash):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+
+    new_user = (req.new_username or current_user).strip()
+    if len(new_user) < 3:
+        raise HTTPException(status_code=400, detail="用户名长度不能少于 3 个字符")
+
+    update_settings(
+        {
+            "admin_username": new_user,
+            "admin_password_hash": hash_password(req.new_password),
+        }
+    )
+    # Re-issue session cookie for updated username
+    token = create_session_token(new_user)
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=86400 * 7,
+    )
+    return {"ok": True, "username": new_user}

@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>携程低价机票监控系统</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #273549;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .hidden { display: none !important; }
+
+    /* Login */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at top, #1e3a8a 0%, #0f172a 60%);
+    }
+    .login-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .login-card h1 { font-size: 22px; margin-bottom: 6px; text-align: center; }
+    .login-card p.sub { color: var(--muted); font-size: 13px; text-align: center; margin-bottom: 24px; }
+    .hint-box {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(59, 130, 246, 0.12);
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    /* Layout */
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+    .nav-tabs { display: flex; gap: 8px; }
+    .nav-tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .nav-tab.active {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(59, 130, 246, 0.4);
+      color: #93c5fd;
+    }
+    .user-area { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+
+    main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 60px; }
+
+    /* Cards & Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+    .kpi-label { color: var(--muted); font-size: 13px; }
+    .kpi-val { font-size: 26px; font-weight: 700; margin-top: 6px; }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card-title { font-size: 16px; font-weight: 600; }
+
+    /* Form Controls */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: 13px; color: #cbd5e1; font-weight: 500; }
+    .field input, .field select, .field textarea {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      border-color: var(--primary);
+    }
+    .field small { font-size: 12px; color: var(--muted); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-outline { background: transparent; border-color: var(--border); color: var(--text); }
+    .btn-outline:hover { background: var(--panel-2); }
+    .btn-danger { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.28); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+    /* Badges */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-green { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    .badge-yellow { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .badge-red { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+    .badge-gray { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+
+    .price-hit { color: #34d399; font-weight: 700; font-size: 15px; }
+    .price-normal { color: #f8fafc; font-weight: 600; font-size: 14px; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal {
+      width: 100%;
+      max-width: 620px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: #1e293b;
+      border: 1px solid var(--primary);
+      color: var(--text);
+      padding: 12px 18px;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      z-index: 100;
+      max-width: 380px;
+      font-size: 13px;
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 10px 0;
+      font-size: 14px;
+    }
+    .switch-row input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--primary); }
+    .actions-cell { display: flex; flex-wrap: wrap; gap: 6px; }
+  </style>
+</head>
+<body>
+
+  <!-- Login View -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="login-card">
+      <h1>✈️ 携程低价机票监控</h1>
+      <p class="sub">后台持续刷新 · 低价阈值预警 · Telegram 频道推送</p>
+      <form id="loginForm">
+        <div class="field">
+          <label>管理员账号</label>
+          <input type="text" id="loginUser" required placeholder="例如 admin_xxxxxx" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label>管理员密码</label>
+          <input type="password" id="loginPass" required placeholder="请输入密码" autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">登 录</button>
+      </form>
+      <div class="hint-box">
+        首次启动会自动生成随机账号密码，请在终端日志或 <code>data/initial_credentials.txt</code> 中查看。
+      </div>
+    </div>
+  </div>
+
+  <!-- App View -->
+  <div id="appView" class="hidden">
+    <header>
+      <div class="brand">✈️ 携程低价机票监控</div>
+      <div class="nav-tabs">
+        <button class="nav-tab active" data-tab="tasks">监控任务</button>
+        <button class="nav-tab" data-tab="alerts">通知日志</button>
+        <button class="nav-tab" data-tab="settings">TG 机器人 & 设置</button>
+      </div>
+      <div class="user-area">
+        <span>管理员: <strong id="currentUser"></strong></span>
+        <button class="btn btn-outline btn-sm" id="logoutBtn">退出</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- Tasks Tab -->
+      <section id="tab-tasks">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">监控任务总数</div>
+            <div class="kpi-val" id="kpiTotal">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">后台运行中</div>
+            <div class="kpi-val" id="kpiActive" style="color:#34d399">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">已命中低价任务</div>
+            <div class="kpi-val" id="kpiHit" style="color:#fbbf24">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">运行模式</div>
+            <div class="kpi-val" id="kpiMode" style="font-size:18px; margin-top:10px;">携程实时</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">机票监控任务列表</div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-outline" id="refreshListBtn">刷新列表</button>
+              <button class="btn btn-primary" id="openNewTaskBtn">+ 新建监控任务</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>航线</th>
+                  <th>监控日期 / 时间段</th>
+                  <th>低价阈值</th>
+                  <th>最新最低价</th>
+                  <th>刷新间隔</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="tasksTableBody">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted);">加载中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Alerts Tab -->
+      <section id="tab-alerts" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Telegram 低价推送记录</div>
+            <button class="btn btn-outline btn-sm" id="refreshAlertsBtn">刷新日志</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>航线</th>
+                  <th>出发日期</th>
+                  <th>触发价格 / 目标</th>
+                  <th>目标频道</th>
+                  <th>发送状态</th>
+                  <th>详情</th>
+                </tr>
+              </thead>
+              <tbody id="alertsTableBody">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted);">暂无通知记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings Tab -->
+      <section id="tab-settings" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🤖 Telegram 机器人 & 频道通知设置</div>
+          </div>
+          <form id="settingsForm">
+            <div class="form-grid">
+              <div class="field">
+                <label>Telegram Bot Token *</label>
+                <input type="text" id="setBotToken" placeholder="例如 123456789:ABCdefGHIjklMNO..." />
+                <small>从 @BotFather 创建机器人获取</small>
+              </div>
+              <div class="field">
+                <label>机器人 ID (Bot ID)</label>
+                <input type="text" id="setBotId" placeholder="保存 Token 后自动解析，也可手动填写" />
+                <small>Token 冒号前的数字 ID</small>
+              </div>
+              <div class="field">
+                <label>接收频道 ID (Channel / Chat ID) *</label>
+                <input type="text" id="setChannelId" placeholder="例如 -1001234567890 或 @your_channel" />
+                <small>需先将机器人拉入频道并设为管理员</small>
+              </div>
+              <div class="field">
+                <label>管理员 Telegram ID (Admin ID)</label>
+                <input type="text" id="setAdminId" placeholder="例如 123456789（多个用逗号分隔）" />
+                <small>拥有在 TG 内执行 /status、/list 命令的权限</small>
+              </div>
+            </div>
+
+            <div class="switch-row">
+              <input type="checkbox" id="setBotCommands" />
+              <label for="setBotCommands">启用 Telegram 管理员交互命令（仅响应上方配置的 Admin ID）</label>
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border); margin:18px 0;" />
+
+            <div class="card-title" style="margin-bottom:12px;">🌐 携程抓取引擎 & 页面刷新等待策略</div>
+            <div class="form-grid">
+              <div class="field">
+                <label>抓取引擎模式</label>
+                <select id="setFetchEngine">
+                  <option value="browser">浏览器等待刷新模式（推荐：支持等待低价刷出 + 过境签过滤）</option>
+                  <option value="api">快速低价日历 API 模式（仅日历低价，无法识别过境签）</option>
+                </select>
+                <small>携程网页会分批加载供应商低价，浏览器模式会等待本页数据刷新稳定后再取值，下轮自动重开新页面避免卡死</small>
+              </div>
+              <div class="field">
+                <label>单次最长等待页面刷新（秒）</label>
+                <input type="number" id="setMaxWait" value="35" min="10" max="120" />
+                <small>建议 30~45 秒，给足携程后台供应商加载低价的时间</small>
+              </div>
+              <div class="field">
+                <label>价格稳定判定时间（秒）</label>
+                <input type="number" id="setStableWait" value="8" min="3" max="30" />
+                <small>若页面加载完成且连续 N 秒无更低价出现，则提前结束等待</small>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>HTTP/SOCKS 代理（可选）</label>
+                <input type="text" id="setProxy" placeholder="例如 http://127.0.0.1:7890" />
+                <small>若海外/国内 VPS 访问携程或 Telegram 受限时填写</small>
+              </div>
+              <div class="field">
+                <label>自定义携程 Cookie（可选）</label>
+                <input type="text" id="setCookie" placeholder="可选：从浏览器复制 flights.ctrip.com 的 Cookie" />
+                <small>遇到携程风控限流时可辅助提高成功率</small>
+              </div>
+            </div>
+
+            <div class="switch-row">
+              <input type="checkbox" id="setDemoMode" />
+              <label for="setDemoMode">开启「模拟测试模式」（生成模拟随机票价，便于立即验证低价监控和 TG 频道推送）</label>
+            </div>
+
+            <div style="display:flex; gap:10px; margin-top:16px; flex-wrap:wrap;">
+              <button type="submit" class="btn btn-primary">保存设置</button>
+              <button type="button" class="btn btn-success" id="testTgBtn">验证 Bot 并发送测试消息到频道</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🔐 修改 Web 后台管理员账号密码</div>
+          </div>
+          <form id="passwordForm" style="max-width:520px;">
+            <div class="field">
+              <label>当前密码 *</label>
+              <input type="password" id="curPass" required />
+            </div>
+            <div class="field">
+              <label>新用户名（留空保持不变）</label>
+              <input type="text" id="newUser" placeholder="例如 myadmin" />
+            </div>
+            <div class="field">
+              <label>新密码（至少 6 位）*</label>
+              <input type="password" id="newPass" required minlength="6" />
+            </div>
+            <button type="submit" class="btn btn-primary">更新账号密码</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create Task Modal -->
+  <div id="taskModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>新建机票低价监控任务</h3>
+        <button class="btn btn-outline btn-sm" id="closeTaskModal">关闭</button>
+      </div>
+      <form id="taskForm">
+        <div class="form-grid">
+          <div class="field">
+            <label>出发城市 *</label>
+            <select id="fromCitySelect"></select>
+          </div>
+          <div class="field">
+            <label>出发三字码 (IATA) *</label>
+            <input type="text" id="fromCode" value="BJS" maxlength="4" required />
+          </div>
+          <div class="field">
+            <label>到达城市 *</label>
+            <select id="toCitySelect"></select>
+          </div>
+          <div class="field">
+            <label>到达三字码 (IATA) *</label>
+            <input type="text" id="toCode" value="SHA" maxlength="4" required />
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>日期监控方式 *</label>
+            <select id="dateMode">
+              <option value="single">特定某一天</option>
+              <option value="range">日期时间段（区间内找最低价）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>低于多少钱通知 (¥) *</label>
+            <input type="number" id="targetPrice" value="500" min="1" required />
+            <small>当最低价 ≤ 此金额时自动发送 TG 通知</small>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label id="startDateLabel">出发日期 *</label>
+            <input type="date" id="startDate" required />
+          </div>
+          <div class="field hidden" id="endDateWrap">
+            <label>结束日期 *</label>
+            <input type="date" id="endDate" />
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>过境签筛选（默认不需要过境签）</label>
+            <select id="includeTransitVisa">
+              <option value="0" selected>不需要过境签（自动排除需过境签机票）</option>
+              <option value="1">同时包含有过境签的机票</option>
+            </select>
+            <small>国际/中转航线建议保持默认，避免推送需额外办过境签的低价票</small>
+          </div>
+          <div class="field">
+            <label>后台刷新间隔（秒）</label>
+            <input type="number" id="intervalSeconds" value="300" min="30" max="86400" required />
+            <small>建议 180~600 秒，每轮自动重新加载网页防止携程停止刷新</small>
+          </div>
+          <div class="field">
+            <label>通知冷却时间（分钟）</label>
+            <input type="number" id="cooldownMinutes" value="60" min="1" required />
+            <small>若价格继续下降会立即再次推送</small>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+          <button type="button" class="btn btn-outline" id="cancelTaskBtn">取消</button>
+          <button type="submit" class="btn btn-primary">创建并开始监控</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Price History Modal -->
+  <div id="priceModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="priceModalTitle">最新低价明细</h3>
+        <button class="btn btn-outline btn-sm" id="closePriceModal">关闭</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>出发日期</th>
+              <th>价格</th>
+              <th>航班 / 来源</th>
+              <th>采集时间</th>
+            </tr>
+          </thead>
+          <tbody id="priceHistoryBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let cities = [];
+    let currentSettings = {};
+
+    function showToast(msg, isError = false) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.style.borderColor = isError ? "#ef4444" : "#3b82f6";
+      el.classList.remove("hidden");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 4000);
+    }
+
+    async function api(url, options = {}) {
+      const opts = {
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+        credentials: "same-origin",
+        ...options,
+      };
+      const resp = await fetch(url, opts);
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401) {
+        showLogin();
+        throw new Error(data.detail || "未登录");
+      }
+      if (!resp.ok) {
+        throw new Error(data.detail || data.message || `请求失败 (${resp.status})`);
+      }
+      return data;
+    }
+
+    function showLogin() {
+      $("appView").classList.add("hidden");
+      $("loginView").classList.remove("hidden");
+    }
+
+    function showApp(username) {
+      $("currentUser").textContent = username;
+      $("loginView").classList.add("hidden");
+      $("appView").classList.remove("hidden");
+    }
+
+    async function bootstrap() {
+      try {
+        const me = await api("/api/me");
+        showApp(me.username);
+        await Promise.all([loadCities(), loadSettings(), loadTasks(), loadAlerts()]);
+      } catch (_) {
+        showLogin();
+      }
+    }
+
+    // Login / Logout
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/login", {
+          method: "POST",
+          body: JSON.stringify({
+            username: $("loginUser").value.trim(),
+            password: $("loginPass").value,
+          }),
+        });
+        showToast("登录成功");
+        showApp(res.username);
+        await Promise.all([loadCities(), loadSettings(), loadTasks(), loadAlerts()]);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("logoutBtn").addEventListener("click", async () => {
+      await fetch("/api/logout", { method: "POST" });
+      showLogin();
+      showToast("已退出登录");
+    });
+
+    // Tabs
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        ["tasks", "alerts", "settings"].forEach((t) => {
+          $("tab-" + t).classList.toggle("hidden", t !== tab);
+        });
+        if (tab === "tasks") loadTasks();
+        if (tab === "alerts") loadAlerts();
+        if (tab === "settings") loadSettings();
+      });
+    });
+
+    // Cities
+    async function loadCities() {
+      const data = await api("/api/cities");
+      cities = data.cities || [];
+      const fillSelect = (sel, defaultCode) => {
+        sel.innerHTML = cities
+          .map((c) => `<option value="${c.code}" data-name="${c.name}" ${c.code === defaultCode ? "selected" : ""}>${c.name} (${c.code})</option>`)
+          .join("") + `<option value="CUSTOM" data-name="自定义">自定义三字码...</option>`;
+      };
+      fillSelect($("fromCitySelect"), "BJS");
+      fillSelect($("toCitySelect"), "SHA");
+      $("fromCode").value = "BJS";
+      $("toCode").value = "SHA";
+    }
+
+    $("fromCitySelect").addEventListener("change", (e) => {
+      if (e.target.value !== "CUSTOM") $("fromCode").value = e.target.value;
+    });
+    $("toCitySelect").addEventListener("change", (e) => {
+      if (e.target.value !== "CUSTOM") $("toCode").value = e.target.value;
+    });
+
+    // Date mode switch
+    $("dateMode").addEventListener("change", (e) => {
+      const isRange = e.target.value === "range";
+      $("endDateWrap").classList.toggle("hidden", !isRange);
+      $("startDateLabel").textContent = isRange ? "开始日期 *" : "出发日期 *";
+      $("endDate").required = isRange;
+    });
+
+    // Default dates (+7 days / +14 days)
+    function setDefaultDates() {
+      const d1 = new Date(Date.now() + 7 * 86400000);
+      const d2 = new Date(Date.now() + 14 * 86400000);
+      $("startDate").value = d1.toISOString().slice(0, 10);
+      $("endDate").value = d2.toISOString().slice(0, 10);
+    }
+
+    // Modal controls
+    $("openNewTaskBtn").addEventListener("click", () => {
+      setDefaultDates();
+      $("taskModal").classList.remove("hidden");
+    });
+    $("closeTaskModal").addEventListener("click", () => $("taskModal").classList.add("hidden"));
+    $("cancelTaskBtn").addEventListener("click", () => $("taskModal").classList.add("hidden"));
+    $("closePriceModal").addEventListener("click", () => $("priceModal").classList.add("hidden"));
+
+    // Create task
+    $("taskForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fromOpt = $("fromCitySelect").selectedOptions[0];
+      const toOpt = $("toCitySelect").selectedOptions[0];
+      const fromCode = $("fromCode").value.trim().toUpperCase();
+      const toCode = $("toCode").value.trim().toUpperCase();
+      const fromCity = fromOpt && fromOpt.value !== "CUSTOM" ? fromOpt.dataset.name : fromCode;
+      const toCity = toOpt && toOpt.value !== "CUSTOM" ? toOpt.dataset.name : toCode;
+      const dateMode = $("dateMode").value;
+      const startDate = $("startDate").value;
+      const endDate = dateMode === "range" ? $("endDate").value : startDate;
+
+      try {
+        const res = await api("/api/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            from_city: fromCity,
+            from_code: fromCode,
+            to_city: toCity,
+            to_code: toCode,
+            date_mode: dateMode,
+            start_date: startDate,
+            end_date: endDate,
+            target_price: parseInt($("targetPrice").value, 10),
+            interval_seconds: parseInt($("intervalSeconds").value, 10),
+            cooldown_minutes: parseInt($("cooldownMinutes").value, 10),
+            include_transit_visa: $("includeTransitVisa").value === "1",
+            enabled: true,
+          }),
+        });
+        $("taskModal").classList.add("hidden");
+        showToast("任务创建成功，正在首次抓取...");
+        await loadTasks();
+        // Trigger first check immediately
+        api(`/api/tasks/${res.id}/check`, { method: "POST" })
+          .then((r) => {
+            showToast(r.message || "首次抓取完成");
+            loadTasks();
+          })
+          .catch(() => {});
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    function statusBadge(task) {
+      if (!task.enabled) return `<span class="badge badge-gray">已暂停</span>`;
+      const st = task.last_status || "idle";
+      if (st === "ok") return `<span class="badge badge-green">正常</span>`;
+      if (st === "rate_limited") return `<span class="badge badge-yellow">限流/风控</span>`;
+      if (st === "error") return `<span class="badge badge-red">异常</span>`;
+      if (st === "empty") return `<span class="badge badge-yellow">无数据</span>`;
+      return `<span class="badge badge-gray">等待刷新</span>`;
+    }
+
+    async function loadTasks() {
+      const data = await api("/api/tasks");
+      const tasks = data.tasks || [];
+      $("kpiTotal").textContent = tasks.length;
+      $("kpiActive").textContent = tasks.filter((t) => t.enabled).length;
+      $("kpiHit").textContent = tasks.filter(
+        (t) => t.last_lowest_price !== null && t.last_lowest_price <= t.target_price
+      ).length;
+
+      const tbody = $("tasksTableBody");
+      if (!tasks.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:32px;">暂无监控任务，点击右上角「+ 新建监控任务」开始监控携程低价机票</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = tasks.map((t) => {
+        const dateText = t.date_mode === "range"
+          ? `${t.start_date} ~ ${t.end_date}<br><span style="color:var(--muted);font-size:11px;">时间段监控</span>`
+          : `${t.start_date}<br><span style="color:var(--muted);font-size:11px;">特定日期</span>`;
+
+        let priceHtml = `<span style="color:var(--muted)">暂无</span>`;
+        if (t.last_lowest_price !== null) {
+          const isHit = t.last_lowest_price <= t.target_price;
+          priceHtml = `<span class="${isHit ? "price-hit" : "price-normal"}">¥${t.last_lowest_price}</span>`
+            + (isHit ? ` <span class="badge badge-green">低于阈值</span>` : "")
+            + `<br><span style="color:var(--muted);font-size:11px;">${t.last_lowest_date || ""}</span>`;
+        }
+
+        const checkedText = t.last_checked_at ? t.last_checked_at.replace("T", " ") : "尚未刷新";
+        const visaTag = t.include_transit_visa
+          ? `<span class="badge badge-yellow">含过境签</span>`
+          : `<span class="badge badge-green">免过境签</span>`;
+
+        return `
+          <tr>
+            <td>
+              <strong>${t.from_city} (${t.from_code}) → ${t.to_city} (${t.to_code})</strong> ${visaTag}<br>
+              <a href="${t.booking_url}" target="_blank" style="font-size:12px;">打开携程订票 ↗</a>
+            </td>
+            <td>${dateText}</td>
+            <td><strong>≤ ¥${t.target_price}</strong></td>
+            <td>${priceHtml}</td>
+            <td>每 ${t.interval_seconds} 秒<br><span style="color:var(--muted);font-size:11px;">冷却 ${t.cooldown_minutes}m</span></td>
+            <td>
+              ${statusBadge(t)}<br>
+              <span style="color:var(--muted);font-size:11px;" title="${(t.last_message || "").replace(/"/g, "&quot;")}">${checkedText}</span>
+            </td>
+            <td>
+              <div class="actions-cell">
+                <button class="btn btn-primary btn-sm" onclick="checkTaskNow(${t.id})">立即刷新</button>
+                <button class="btn btn-outline btn-sm" onclick="viewPrices(${t.id}, '${t.from_city}→${t.to_city}')">明细</button>
+                <button class="btn btn-outline btn-sm" onclick="toggleTask(${t.id}, ${t.enabled ? "false" : "true"})">${t.enabled ? "暂停" : "启用"}</button>
+                <button class="btn btn-danger btn-sm" onclick="removeTask(${t.id})">删除</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    window.checkTaskNow = async (id) => {
+      showToast("正在刷新携程低价数据...");
+      try {
+        const res = await api(`/api/tasks/${id}/check`, { method: "POST" });
+        const extra = res.notified ? "（已发送 TG 低价通知！）" : "";
+        showToast((res.message || "刷新完成") + extra, !res.ok);
+        await loadTasks();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    window.toggleTask = async (id, enabled) => {
+      try {
+        await api(`/api/tasks/${id}`, {
+          method: "PUT",
+          body: JSON.stringify({ enabled }),
+        });
+        showToast(enabled ? "任务已启用" : "任务已暂停");
+        await loadTasks();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    window.removeTask = async (id) => {
+      if (!confirm("确定删除该监控任务及其价格记录吗？")) return;
+      try {
+        await api(`/api/tasks/${id}`, { method: "DELETE" });
+        showToast("已删除任务");
+        await loadTasks();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    window.viewPrices = async (id, title) => {
+      $("priceModalTitle").textContent = `${title} - 最近采集低价明细`;
+      $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">加载中...</td></tr>`;
+      $("priceModal").classList.remove("hidden");
+      try {
+        const data = await api(`/api/tasks/${id}/prices?limit=60`);
+        const list = data.records || [];
+        if (!list.length) {
+          $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">暂无采集记录</td></tr>`;
+          return;
+        }
+        $("priceHistoryBody").innerHTML = list.map((r) => `
+          <tr>
+            <td><code>${r.flight_date}</code></td>
+            <td><strong>¥${r.price}</strong></td>
+            <td>
+              ${r.airline || ""} ${r.flight_no || ""}
+              ${r.transit_visa ? `<span class="badge badge-yellow">需过境签</span>` : `<span class="badge badge-green">无需过境签</span>`}
+              <span class="badge badge-gray">${r.source}</span>
+            </td>
+            <td style="color:var(--muted)">${(r.recorded_at || "").replace("T", " ")}</td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    // Alerts
+    async function loadAlerts() {
+      const data = await api("/api/alerts");
+      const list = data.alerts || [];
+      const tbody = $("alertsTableBody");
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:28px;">暂无推送记录</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map((a) => `
+        <tr>
+          <td style="white-space:nowrap">${(a.created_at || "").replace("T", " ")}</td>
+          <td>${a.from_city || ""}→${a.to_city || ""}</td>
+          <td><code>${a.flight_date}</code></td>
+          <td><strong style="color:#34d399">¥${a.price}</strong> / ≤¥${a.target_price}</td>
+          <td><code>${a.channel_id}</code></td>
+          <td>
+            ${a.status === "sent"
+              ? `<span class="badge badge-green">已发送</span>`
+              : a.status === "skipped"
+              ? `<span class="badge badge-yellow">未配置TG</span>`
+              : `<span class="badge badge-red">失败</span>`}
+          </td>
+          <td style="color:var(--muted);max-width:260px;word-break:break-all;">${a.detail || ""}</td>
+        </tr>
+      `).join("");
+    }
+
+    // Settings
+    async function loadSettings() {
+      const s = await api("/api/settings");
+      currentSettings = s;
+      $("setBotToken").value = s.tg_bot_token || "";
+      $("setBotId").value = s.tg_bot_id || "";
+      $("setChannelId").value = s.tg_channel_id || "";
+      $("setAdminId").value = s.tg_admin_id || "";
+      $("setBotCommands").checked = !!s.tg_enable_bot_commands;
+      $("setCookie").value = s.ctrip_cookie || "";
+      $("setProxy").value = s.ctrip_proxy || "";
+      $("setFetchEngine").value = s.fetch_engine || "browser";
+      $("setMaxWait").value = s.browser_max_wait_seconds || 35;
+      $("setStableWait").value = s.browser_stable_seconds || 8;
+      $("setDemoMode").checked = !!s.demo_mode;
+      $("kpiMode").textContent = s.demo_mode
+        ? "🧪 模拟测试"
+        : (s.fetch_engine === "api" ? "⚡ 快速日历 API" : "🌐 浏览器等待刷新");
+    }
+
+    $("settingsForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify({
+            tg_bot_token: $("setBotToken").value.trim(),
+            tg_bot_id: $("setBotId").value.trim(),
+            tg_channel_id: $("setChannelId").value.trim(),
+            tg_admin_id: $("setAdminId").value.trim(),
+            tg_enable_bot_commands: $("setBotCommands").checked,
+            ctrip_cookie: $("setCookie").value.trim(),
+            ctrip_proxy: $("setProxy").value.trim(),
+            fetch_engine: $("setFetchEngine").value,
+            browser_max_wait_seconds: parseInt($("setMaxWait").value, 10) || 35,
+            browser_stable_seconds: parseInt($("setStableWait").value, 10) || 8,
+            demo_mode: $("setDemoMode").checked,
+          }),
+        });
+        showToast("设置已保存");
+        await loadSettings();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("testTgBtn").addEventListener("click", async () => {
+      showToast("正在验证 Bot 并发送测试消息...");
+      try {
+        const res = await api("/api/settings/test-telegram", {
+          method: "POST",
+          body: JSON.stringify({
+            tg_bot_token: $("setBotToken").value.trim(),
+            tg_channel_id: $("setChannelId").value.trim(),
+            tg_admin_id: $("setAdminId").value.trim(),
+          }),
+        });
+        if (res.bot_id) $("setBotId").value = res.bot_id;
+        showToast(res.message, !res.ok);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("passwordForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/settings/change-password", {
+          method: "POST",
+          body: JSON.stringify({
+            current_password: $("curPass").value,
+            new_username: $("newUser").value.trim() || null,
+            new_password: $("newPass").value,
+          }),
+        });
+        $("currentUser").textContent = res.username;
+        $("curPass").value = "";
+        $("newUser").value = "";
+        $("newPass").value = "";
+        showToast("管理员账号密码已更新");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("refreshListBtn").addEventListener("click", loadTasks);
+    $("refreshAlertsBtn").addEventListener("click", loadAlerts);
+
+    // Auto refresh tasks list every 30s when on tasks tab
+    setInterval(() => {
+      if (!$("appView").classList.contains("hidden") && !$("tab-tasks").classList.contains("hidden")) {
+        loadTasks().catch(() => {});
+      }
+    }, 30000);
+
+    bootstrap();
+  </script>
+</body>
+</html>
