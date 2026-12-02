@@ -96,6 +96,7 @@ def init_db() -> Optional[Tuple[str, str]]:
                 target_price INTEGER NOT NULL,
                 interval_seconds INTEGER NOT NULL DEFAULT 300,
                 cooldown_minutes INTEGER NOT NULL DEFAULT 60,
+                report_interval_minutes INTEGER NOT NULL DEFAULT 0,
                 include_transit_visa INTEGER NOT NULL DEFAULT 0,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 last_checked_at TEXT DEFAULT '',
@@ -105,6 +106,7 @@ def init_db() -> Optional[Tuple[str, str]]:
                 last_lowest_date TEXT DEFAULT '',
                 last_notified_at TEXT DEFAULT '',
                 last_notified_price INTEGER DEFAULT NULL,
+                last_reported_at TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -142,6 +144,8 @@ def init_db() -> Optional[Tuple[str, str]]:
         # Safe migrations for existing databases
         for alter_sql in (
             "ALTER TABLE tasks ADD COLUMN include_transit_visa INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN report_interval_minutes INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN last_reported_at TEXT DEFAULT ''",
             "ALTER TABLE price_records ADD COLUMN transit_visa INTEGER NOT NULL DEFAULT 0",
         ):
             try:
@@ -273,8 +277,9 @@ def create_task(data: Dict[str, Any]) -> int:
             INSERT INTO tasks (
                 name, from_city, from_code, to_city, to_code,
                 date_mode, start_date, end_date, target_price,
-                interval_seconds, cooldown_minutes, include_transit_visa, enabled, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                interval_seconds, cooldown_minutes, report_interval_minutes,
+                include_transit_visa, enabled, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 data.get("name") or f"{data['from_city']} → {data['to_city']}",
@@ -288,6 +293,7 @@ def create_task(data: Dict[str, Any]) -> int:
                 int(data["target_price"]),
                 max(30, int(data.get("interval_seconds", 300))),
                 max(1, int(data.get("cooldown_minutes", 60))),
+                max(0, int(data.get("report_interval_minutes", 0))),
                 1 if data.get("include_transit_visa", False) else 0,
                 1 if data.get("enabled", True) else 0,
                 now,
@@ -300,10 +306,11 @@ def update_task(task_id: int, fields: Dict[str, Any]) -> bool:
     allowed = {
         "name", "from_city", "from_code", "to_city", "to_code",
         "date_mode", "start_date", "end_date", "target_price",
-        "interval_seconds", "cooldown_minutes", "include_transit_visa", "enabled",
+        "interval_seconds", "cooldown_minutes", "report_interval_minutes",
+        "include_transit_visa", "enabled",
         "last_checked_at", "last_status", "last_message",
         "last_lowest_price", "last_lowest_date",
-        "last_notified_at", "last_notified_price",
+        "last_notified_at", "last_notified_price", "last_reported_at",
     }
     filtered = {k: v for k, v in fields.items() if k in allowed}
     if not filtered:

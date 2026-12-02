@@ -16,7 +16,11 @@ from .database import (
     list_tasks,
     update_task,
 )
-from .telegram_bot import format_price_alert_message, send_telegram_message
+from .telegram_bot import (
+    format_periodic_report_message,
+    format_price_alert_message,
+    send_telegram_message,
+)
 
 logger = logging.getLogger("monitor_scheduler")
 
@@ -179,6 +183,7 @@ class MonitorScheduler:
                             if ok:
                                 updates["last_notified_at"] = now_iso
                                 updates["last_notified_price"] = best_price
+                                updates["last_reported_at"] = now_iso
                         else:
                             notify_detail = "触发低价阈值但尚未配置 Telegram Bot Token 或频道 ID"
                             add_alert_log(
@@ -190,6 +195,49 @@ class MonitorScheduler:
                                 status="skipped",
                                 detail=notify_detail,
                             )
+
+                # Periodic lowest-price report (even if price > target_price)
+                report_interval = int(task.get("report_interval_minutes") or 0)
+                if not notified and report_interval > 0:
+                    should_report = False
+                    last_reported_at = task.get("last_reported_at") or ""
+                    if not last_reported_at:
+                        should_report = True
+                    else:
+                        try:
+                            last_r_dt = datetime.fromisoformat(last_reported_at)
+                            if datetime.now() - last_r_dt >= timedelta(minutes=report_interval):
+                                should_report = True
+                        except ValueError:
+                            should_report = True
+
+                    if should_report:
+                        bot_token = settings.get("tg_bot_token", "").strip()
+                        channel_id = settings.get("tg_channel_id", "").strip()
+                        if bot_token and channel_id:
+                            rep_text = format_periodic_report_message(
+                                task=task,
+                                flight_date=best_date,
+                                price=best_price,
+                                airline=best.get("airline", ""),
+                                flight_no=best.get("flight_no", ""),
+                                source=best.get("source", "ctrip"),
+                                transit_visa=bool(best.get("transit_visa", False)),
+                            )
+                            ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text, proxy)
+                            notified = ok_rep
+                            notify_detail = f"定时播报: {rep_detail}"
+                            add_alert_log(
+                                task_id=task_id,
+                                flight_date=best_date,
+                                price=best_price,
+                                target_price=target_price,
+                                channel_id=channel_id,
+                                status="sent" if ok_rep else "failed",
+                                detail=notify_detail,
+                            )
+                            if ok_rep:
+                                updates["last_reported_at"] = now_iso
 
             update_task(task_id, updates)
             return {

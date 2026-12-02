@@ -111,6 +111,44 @@ def format_price_alert_message(
     return "\n".join(lines)
 
 
+def format_periodic_report_message(
+    task: Dict[str, Any],
+    flight_date: str,
+    price: int,
+    airline: str = "",
+    flight_no: str = "",
+    source: str = "ctrip",
+    transit_visa: bool = False,
+) -> str:
+    route = f"{html.escape(task['from_city'])} ({task['from_code']}) ✈️ {html.escape(task['to_city'])} ({task['to_code']})"
+    booking_url = build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
+    target = int(task["target_price"])
+    if price <= target:
+        diff_text = f"已低于目标 ¥{target}（省 ¥{target - price}）"
+    else:
+        diff_text = f"高于目标 ¥{target}（还差 ¥{price - target}）"
+    tag = "🧪 [模拟测试] " if source == "demo" else "📊 "
+    visa_status = "⚠️ 需过境签" if transit_visa else "✅ 无需过境签"
+    visa_policy = "包含过境签机票" if task.get("include_transit_visa") else "仅限无需过境签"
+    interval_min = int(task.get("report_interval_minutes") or 0)
+
+    lines = [
+        f"{tag}<b>携程机票定时最低价播报</b>（每 {interval_min} 分钟）",
+        "",
+        f"📍 <b>航线</b>: {route}",
+        f"📅 <b>出发日期</b>: <code>{html.escape(flight_date)}</code>",
+        f"💰 <b>当前最低价</b>: <b>¥{price}</b>  ({diff_text})",
+        f"🛂 <b>过境签状态</b>: {visa_status}（任务设置：{visa_policy}）",
+    ]
+    if airline or flight_no:
+        lines.append(f"🛫 <b>航班信息</b>: {html.escape(airline)} {html.escape(flight_no)}".strip())
+    if task.get("date_mode") == "range":
+        lines.append(f"🗓 <b>监控区间</b>: {task['start_date']} ~ {task['end_date']}")
+    lines.append("")
+    lines.append(f"🔗 <a href=\"{booking_url}\">点击前往携程查看 / 订票</a>")
+    return "\n".join(lines)
+
+
 class TelegramCommandPoller:
     """
     Lightweight Telegram long-polling loop so the configured Admin ID

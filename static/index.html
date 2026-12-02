@@ -476,14 +476,15 @@
     </main>
   </div>
 
-  <!-- Create Task Modal -->
+  <!-- Create / Edit Task Modal -->
   <div id="taskModal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h3>新建机票低价监控任务</h3>
+        <h3 id="taskModalTitle">新建机票低价监控任务</h3>
         <button class="btn btn-outline btn-sm" id="closeTaskModal">关闭</button>
       </div>
       <form id="taskForm">
+        <input type="hidden" id="editingTaskId" value="" />
         <div class="form-grid">
           <div class="field">
             <label>出发城市 *</label>
@@ -544,15 +545,20 @@
             <small>建议 180~600 秒，每轮自动重新加载网页防止携程停止刷新</small>
           </div>
           <div class="field">
-            <label>通知冷却时间（分钟）</label>
+            <label>低价通知冷却时间（分钟）</label>
             <input type="number" id="cooldownMinutes" value="60" min="1" required />
-            <small>若价格继续下降会立即再次推送</small>
+            <small>低于阈值后防刷屏冷却；若继续降价会立即秒推</small>
+          </div>
+          <div class="field">
+            <label>定时推送当前最低价（分钟）</label>
+            <input type="number" id="reportIntervalMinutes" value="60" min="0" max="10080" required />
+            <small>填 0 关闭；例如填 60 表示无论是否低于阈值，每 60 分钟自动向频道播报一次当前最低价</small>
           </div>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
           <button type="button" class="btn btn-outline" id="cancelTaskBtn">取消</button>
-          <button type="submit" class="btn btn-primary">创建并开始监控</button>
+          <button type="submit" class="btn btn-primary" id="taskSubmitBtn">创建并开始监控</button>
         </div>
       </form>
     </div>
@@ -587,6 +593,7 @@
     const $ = (id) => document.getElementById(id);
     let cities = [];
     let currentSettings = {};
+    let cachedTasks = [];
 
     function showToast(msg, isError = false) {
       const el = $("toast");
@@ -716,16 +723,60 @@
 
     // Modal controls
     $("openNewTaskBtn").addEventListener("click", () => {
+      $("editingTaskId").value = "";
+      $("taskModalTitle").textContent = "新建机票低价监控任务";
+      $("taskSubmitBtn").textContent = "创建并开始监控";
+      $("dateMode").value = "single";
+      $("endDateWrap").classList.add("hidden");
+      $("startDateLabel").textContent = "出发日期 *";
+      $("endDate").required = false;
+      $("targetPrice").value = "500";
+      $("intervalSeconds").value = "300";
+      $("cooldownMinutes").value = "60";
+      $("reportIntervalMinutes").value = "60";
+      $("includeTransitVisa").value = "0";
       setDefaultDates();
       $("taskModal").classList.remove("hidden");
     });
+
+    window.editTask = (id) => {
+      const t = cachedTasks.find((x) => x.id === id);
+      if (!t) return;
+      $("editingTaskId").value = String(t.id);
+      $("taskModalTitle").textContent = `编辑监控任务 #${t.id}`;
+      $("taskSubmitBtn").textContent = "保存修改";
+
+      const setCitySelect = (sel, code) => {
+        const hasOpt = Array.from(sel.options).some((o) => o.value === code);
+        sel.value = hasOpt ? code : "CUSTOM";
+      };
+      setCitySelect($("fromCitySelect"), t.from_code);
+      setCitySelect($("toCitySelect"), t.to_code);
+      $("fromCode").value = t.from_code;
+      $("toCode").value = t.to_code;
+      $("dateMode").value = t.date_mode || "single";
+      const isRange = $("dateMode").value === "range";
+      $("endDateWrap").classList.toggle("hidden", !isRange);
+      $("startDateLabel").textContent = isRange ? "开始日期 *" : "出发日期 *";
+      $("endDate").required = isRange;
+      $("startDate").value = t.start_date;
+      $("endDate").value = t.end_date || t.start_date;
+      $("targetPrice").value = t.target_price;
+      $("intervalSeconds").value = t.interval_seconds;
+      $("cooldownMinutes").value = t.cooldown_minutes;
+      $("reportIntervalMinutes").value = t.report_interval_minutes || 0;
+      $("includeTransitVisa").value = t.include_transit_visa ? "1" : "0";
+      $("taskModal").classList.remove("hidden");
+    };
+
     $("closeTaskModal").addEventListener("click", () => $("taskModal").classList.add("hidden"));
     $("cancelTaskBtn").addEventListener("click", () => $("taskModal").classList.add("hidden"));
     $("closePriceModal").addEventListener("click", () => $("priceModal").classList.add("hidden"));
 
-    // Create task
+    // Create / Update task
     $("taskForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const editingId = $("editingTaskId").value.trim();
       const fromOpt = $("fromCitySelect").selectedOptions[0];
       const toOpt = $("toCitySelect").selectedOptions[0];
       const fromCode = $("fromCode").value.trim().toUpperCase();
@@ -736,34 +787,46 @@
       const startDate = $("startDate").value;
       const endDate = dateMode === "range" ? $("endDate").value : startDate;
 
+      const payload = {
+        from_city: fromCity,
+        from_code: fromCode,
+        to_city: toCity,
+        to_code: toCode,
+        date_mode: dateMode,
+        start_date: startDate,
+        end_date: endDate,
+        target_price: parseInt($("targetPrice").value, 10),
+        interval_seconds: parseInt($("intervalSeconds").value, 10),
+        cooldown_minutes: parseInt($("cooldownMinutes").value, 10),
+        report_interval_minutes: parseInt($("reportIntervalMinutes").value, 10) || 0,
+        include_transit_visa: $("includeTransitVisa").value === "1",
+      };
+
       try {
-        const res = await api("/api/tasks", {
-          method: "POST",
-          body: JSON.stringify({
-            from_city: fromCity,
-            from_code: fromCode,
-            to_city: toCity,
-            to_code: toCode,
-            date_mode: dateMode,
-            start_date: startDate,
-            end_date: endDate,
-            target_price: parseInt($("targetPrice").value, 10),
-            interval_seconds: parseInt($("intervalSeconds").value, 10),
-            cooldown_minutes: parseInt($("cooldownMinutes").value, 10),
-            include_transit_visa: $("includeTransitVisa").value === "1",
-            enabled: true,
-          }),
-        });
-        $("taskModal").classList.add("hidden");
-        showToast("任务创建成功，正在首次抓取...");
-        await loadTasks();
-        // Trigger first check immediately
-        api(`/api/tasks/${res.id}/check`, { method: "POST" })
-          .then((r) => {
-            showToast(r.message || "首次抓取完成");
-            loadTasks();
-          })
-          .catch(() => {});
+        if (editingId) {
+          await api(`/api/tasks/${editingId}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          $("taskModal").classList.add("hidden");
+          showToast("任务配置已更新");
+          await loadTasks();
+        } else {
+          payload.enabled = true;
+          const res = await api("/api/tasks", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          $("taskModal").classList.add("hidden");
+          showToast("任务创建成功，正在首次抓取...");
+          await loadTasks();
+          api(`/api/tasks/${res.id}/check`, { method: "POST" })
+            .then((r) => {
+              showToast(r.message || "首次抓取完成");
+              loadTasks();
+            })
+            .catch(() => {});
+        }
       } catch (err) {
         showToast(err.message, true);
       }
@@ -782,6 +845,7 @@
     async function loadTasks() {
       const data = await api("/api/tasks");
       const tasks = data.tasks || [];
+      cachedTasks = tasks;
       $("kpiTotal").textContent = tasks.length;
       $("kpiActive").textContent = tasks.filter((t) => t.enabled).length;
       $("kpiHit").textContent = tasks.filter(
@@ -821,7 +885,10 @@
             <td>${dateText}</td>
             <td><strong>≤ ¥${t.target_price}</strong></td>
             <td>${priceHtml}</td>
-            <td>每 ${t.interval_seconds} 秒<br><span style="color:var(--muted);font-size:11px;">冷却 ${t.cooldown_minutes}m</span></td>
+            <td>
+              每 ${t.interval_seconds} 秒<br>
+              <span style="color:var(--muted);font-size:11px;">冷却 ${t.cooldown_minutes}m${t.report_interval_minutes ? ` · 定时播报 ${t.report_interval_minutes}m` : ""}</span>
+            </td>
             <td>
               ${statusBadge(t)}<br>
               <span style="color:var(--muted);font-size:11px;" title="${(t.last_message || "").replace(/"/g, "&quot;")}">${checkedText}</span>
@@ -829,6 +896,7 @@
             <td>
               <div class="actions-cell">
                 <button class="btn btn-primary btn-sm" onclick="checkTaskNow(${t.id})">立即刷新</button>
+                <button class="btn btn-outline btn-sm" onclick="editTask(${t.id})">编辑</button>
                 <button class="btn btn-outline btn-sm" onclick="viewPrices(${t.id}, '${t.from_city}→${t.to_city}')">明细</button>
                 <button class="btn btn-outline btn-sm" onclick="toggleTask(${t.id}, ${t.enabled ? "false" : "true"})">${t.enabled ? "暂停" : "启用"}</button>
                 <button class="btn btn-danger btn-sm" onclick="removeTask(${t.id})">删除</button>

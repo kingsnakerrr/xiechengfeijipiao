@@ -116,6 +116,7 @@ class TaskCreateRequest(BaseModel):
     target_price: int = Field(..., ge=1, le=999999)
     interval_seconds: int = Field(300, ge=30, le=86400)
     cooldown_minutes: int = Field(60, ge=1, le=10080)
+    report_interval_minutes: int = Field(0, ge=0, le=10080)
     include_transit_visa: bool = False
     enabled: bool = True
 
@@ -132,6 +133,7 @@ class TaskUpdateRequest(BaseModel):
     target_price: Optional[int] = None
     interval_seconds: Optional[int] = None
     cooldown_minutes: Optional[int] = None
+    report_interval_minutes: Optional[int] = Field(default=None, ge=0, le=10080)
     include_transit_visa: Optional[bool] = None
     enabled: Optional[bool] = None
 
