@@ -489,41 +489,68 @@ async def fetch_ctrip_via_browser(
                                 target_price_val = int(cheapest["price"])
                                 expanded = await page.evaluate(
                                     """(targetPrice) => {
-                                        const selectors = ['.flight-box', '.flight-item', '[class*="flight-item"]', '[class*="FlightItem"]', '[class*="flight-row"]'];
-                                        let cards = [];
-                                        for (const sel of selectors) {
-                                            const found = Array.from(document.querySelectorAll(sel));
-                                            if (found.length > 0) { cards = found; break; }
-                                        }
-                                        for (const card of cards) {
-                                            const txt = (card.innerText || '');
-                                            const m = txt.match(/[¥￥]\\s*([\\d,]{2,7})/);
-                                            if (!m) continue;
-                                            const p = parseInt(m[1].replace(/,/g, ''), 10);
-                                            if (p !== targetPrice) continue;
-                                            const btns = Array.from(card.querySelectorAll('button, span, div, a'));
-                                            const expandBtn = btns.find(b => {
-                                                const t = (b.innerText || '').trim();
-                                                return t === '订票' || t.startsWith('订票');
-                                            });
-                                            if (expandBtn) {
-                                                expandBtn.click();
-                                                return true;
+                                        function findCardByPrice() {
+                                            // 1) Try known selectors first
+                                            const selectors = ['.flight-box', '.flight-item', '[class*="flight-item"]', '[class*="FlightItem"]', '[class*="flight-row"]'];
+                                            for (const sel of selectors) {
+                                                const found = Array.from(document.querySelectorAll(sel));
+                                                for (const card of found) {
+                                                    const m = (card.innerText || '').match(/[¥￥]\\s*([\\d,]{2,7})/);
+                                                    if (m && parseInt(m[1].replace(/,/g, ''), 10) === targetPrice) {
+                                                        return card;
+                                                    }
+                                                }
                                             }
+                                            // 2) Fallback: walk up from price element containing ¥targetPrice
+                                            const allEls = Array.from(document.querySelectorAll('span, div, dfn, strong, p'));
+                                            for (const el of allEls) {
+                                                if (el.children.length > 3) continue;
+                                                const t = (el.innerText || '').trim();
+                                                const m = t.match(/^[¥￥]\\s*([\\d,]{2,7})\\s*起?$/);
+                                                if (!m || parseInt(m[1].replace(/,/g, ''), 10) !== targetPrice) continue;
+                                                let parent = el.parentElement;
+                                                for (let depth = 0; depth < 7 && parent; depth++) {
+                                                    const pt = (parent.innerText || '').trim();
+                                                    if (pt.length > 35 && pt.length < 1500 && /\\b\\d{2}:\\d{2}\\b/.test(pt)) {
+                                                        return parent;
+                                                    }
+                                                    parent = parent.parentElement;
+                                                }
+                                            }
+                                            return null;
+                                        }
+
+                                        const card = findCardByPrice();
+                                        if (!card) return false;
+                                        const btns = Array.from(card.querySelectorAll('button, span, div, a'));
+                                        const expandBtn = btns.find(b => {
+                                            if (b.children.length > 2) return false;
+                                            const t = (b.innerText || '').trim();
+                                            return t === '订票' || (t.includes('订票') && t.length <= 6);
+                                        });
+                                        if (expandBtn) {
+                                            expandBtn.scrollIntoView({ block: 'center' });
+                                            expandBtn.click();
+                                            return true;
                                         }
                                         return false;
                                     }""",
                                     target_price_val,
                                 )
                                 if expanded:
-                                    await asyncio.sleep(1.5)
+                                    await asyncio.sleep(2.0)
                                     pages_before = list(context.pages)
                                     orig_url = page.url
                                     clicked_book = await page.evaluate(
                                         """() => {
                                             const btns = Array.from(document.querySelectorAll('button, span, div, a'));
-                                            const bookBtn = btns.find(b => (b.innerText || '').trim() === '预订');
+                                            const bookBtn = btns.find(b => {
+                                                if (b.children.length > 2 || b.offsetParent === null) return false;
+                                                const t = (b.innerText || '').trim();
+                                                return t === '预订' || t === '预定';
+                                            });
                                             if (bookBtn) {
+                                                bookBtn.scrollIntoView({ block: 'center' });
                                                 bookBtn.click();
                                                 return true;
                                             }
@@ -531,24 +558,28 @@ async def fetch_ctrip_via_browser(
                                         }"""
                                     )
                                     if clicked_book:
-                                        for _ in range(12):
+                                        for _ in range(16):
                                             await asyncio.sleep(0.5)
-                                            # Check if a new checkout tab opened
                                             if len(context.pages) > len(pages_before):
                                                 new_page = context.pages[-1]
                                                 try:
-                                                    await new_page.wait_for_load_state("domcontentloaded", timeout=4000)
+                                                    await new_page.wait_for_load_state("domcontentloaded", timeout=5000)
                                                 except Exception:
                                                     pass
-                                                cand = new_page.url or ""
-                                                if "book" in cand.lower() or "order" in cand.lower():
+                                                cand = (new_page.url or "").strip()
+                                                if cand and cand != "about:blank" and "list/oneway" not in cand.lower() and "login" not in cand.lower():
                                                     direct_book_url = cand
                                                 await new_page.close()
                                                 break
-                                            # Or same-tab navigation to checkout
-                                            if page.url != orig_url and ("book" in page.url.lower() or "order" in page.url.lower()):
-                                                direct_book_url = page.url
+                                            cur_u = (page.url or "").strip()
+                                            if cur_u != orig_url and "list/oneway" not in cur_u.lower() and "login" not in cur_u.lower():
+                                                direct_book_url = cur_u
                                                 break
+                                logger.info(
+                                    "Direct booking capture: expanded=%s, url=%s",
+                                    expanded,
+                                    direct_book_url[:80] if direct_book_url else "(none)",
+                                )
                             except Exception as book_exc:
                                 logger.debug("Direct booking URL capture skipped: %s", book_exc)
 
