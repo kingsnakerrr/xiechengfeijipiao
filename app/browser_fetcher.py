@@ -402,33 +402,26 @@ async def fetch_ctrip_via_browser(
                             continue
 
                         start_ts = time.monotonic()
-                        last_sort_ts = start_ts
+                        sorted_lowest_once = False
                         best_seen_price: Optional[int] = None
                         best_valid: List[Dict[str, Any]] = []
                         latest_filtered_out = 0
 
-                        # Wait the FULL max_wait_seconds (e.g. 60s or 100s) without exiting early,
-                        # periodically clicking "低价优先" so all streaming supplier quotes settle.
+                        # Wait the FULL max_wait_seconds (e.g. 60s or 100s) without exiting early.
+                        # Click "低价优先" ONLY ONCE (never toggle it back to high->low!).
                         while (time.monotonic() - start_ts) < max_wait_seconds:
                             await asyncio.sleep(3.0)
-                            now_ts = time.monotonic()
+                            elapsed_now = time.monotonic() - start_ts
 
-                            # Click "低价优先" every ~15s and right before the end so lowest fares stay at top
-                            if (now_ts - last_sort_ts) >= 15 or (max_wait_seconds - (now_ts - start_ts)) <= 6:
+                            if not sorted_lowest_once and elapsed_now >= 6:
                                 try:
-                                    await page.evaluate(
-                                        """() => {
-                                            const els = Array.from(document.querySelectorAll('span, div, button, a, li'));
-                                            const btn = els.find(e => (e.innerText || '').trim() === '低价优先');
-                                            if (btn) { btn.click(); }
-                                            window.scrollTo(0, 400);
-                                            setTimeout(() => window.scrollTo(0, 0), 300);
-                                        }"""
-                                    )
-                                    last_sort_ts = now_ts
-                                    await asyncio.sleep(1.0)
+                                    sort_loc = page.locator("span:text-is('低价优先'), div:text-is('低价优先'), li:text-is('低价优先'), a:text-is('低价优先')").first
+                                    if await sort_loc.count() > 0:
+                                        await sort_loc.click(timeout=4000, force=True)
+                                        sorted_lowest_once = True
+                                        await asyncio.sleep(1.5)
                                 except Exception:
-                                    last_sort_ts = now_ts
+                                    pass
 
                             try:
                                 snap = await page.evaluate(_EXTRACT_JS)
@@ -459,23 +452,27 @@ async def fetch_ctrip_via_browser(
                                 best_valid = valid_flights
                                 latest_filtered_out = filtered_cnt
 
-                        # Final extraction after full wait completes
-                        try:
-                            final_snap = await page.evaluate(_EXTRACT_JS)
-                            raw_final = final_snap.get("flights") or []
-                            if include_transit_visa:
-                                final_valid = raw_final
-                                final_filtered = 0
-                            else:
-                                final_valid = [f for f in raw_final if not f.get("transit_visa")]
-                                final_filtered = len(raw_final) - len(final_valid)
-                            if final_valid:
-                                final_min = min(f["price"] for f in final_valid)
-                                if best_seen_price is None or final_min <= best_seen_price:
-                                    best_valid = final_valid
-                                    latest_filtered_out = final_filtered
-                        except Exception:
-                            pass
+                        # Full-page scroll sweep after wait completes so virtualized/lower-down cards are all scanned
+                        all_swept: List[Dict[str, Any]] = list(best_valid)
+                        for scroll_y in (0, 900, 1800, 2700, 3600, 0):
+                            try:
+                                await page.evaluate(f"window.scrollTo(0, {scroll_y})")
+                                await asyncio.sleep(0.8)
+                                s_snap = await page.evaluate(_EXTRACT_JS)
+                                raw_s = s_snap.get("flights") or []
+                                if include_transit_visa:
+                                    s_valid = raw_s
+                                    s_filtered = 0
+                                else:
+                                    s_valid = [f for f in raw_s if not f.get("transit_visa")]
+                                    s_filtered = len(raw_s) - len(s_valid)
+                                latest_filtered_out = max(latest_filtered_out, s_filtered)
+                                all_swept.extend(s_valid)
+                            except Exception:
+                                pass
+
+                        if all_swept:
+                            best_valid = all_swept
 
                         filtered_out_total += latest_filtered_out
                         if best_valid:
