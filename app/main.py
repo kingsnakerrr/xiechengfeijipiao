@@ -221,9 +221,10 @@ async def api_public_tasks():
                 "last_hit_price": t.get("last_hit_price"),
                 "last_hit_at": t.get("last_hit_at") or "",
                 "last_hit_date": t.get("last_hit_date") or "",
-                "booking_url": build_ctrip_booking_url(t["from_code"], t["to_code"], d),
+                "booking_url": (t.get("last_booking_url") or "").strip() or build_ctrip_booking_url(t["from_code"], t["to_code"], d),
                 "hit_booking_url": (
-                    build_ctrip_booking_url(t["from_code"], t["to_code"], t.get("last_hit_date") or t["start_date"])
+                    (t.get("last_hit_booking_url") or "").strip()
+                    or build_ctrip_booking_url(t["from_code"], t["to_code"], t.get("last_hit_date") or t["start_date"])
                     if t.get("last_hit_price") is not None
                     else ""
                 ),

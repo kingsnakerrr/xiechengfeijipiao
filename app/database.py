@@ -110,6 +110,8 @@ def init_db() -> Optional[Tuple[str, str]]:
                 last_hit_price INTEGER DEFAULT NULL,
                 last_hit_at TEXT DEFAULT '',
                 last_hit_date TEXT DEFAULT '',
+                last_booking_url TEXT DEFAULT '',
+                last_hit_booking_url TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -152,6 +154,8 @@ def init_db() -> Optional[Tuple[str, str]]:
             "ALTER TABLE tasks ADD COLUMN last_hit_price INTEGER DEFAULT NULL",
             "ALTER TABLE tasks ADD COLUMN last_hit_at TEXT DEFAULT ''",
             "ALTER TABLE tasks ADD COLUMN last_hit_date TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN last_booking_url TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN last_hit_booking_url TEXT DEFAULT ''",
             "ALTER TABLE price_records ADD COLUMN transit_visa INTEGER NOT NULL DEFAULT 0",
         ):
             try:
@@ -330,6 +334,7 @@ def update_task(task_id: int, fields: Dict[str, Any]) -> bool:
         "last_lowest_price", "last_lowest_date",
         "last_notified_at", "last_notified_price", "last_reported_at",
         "last_hit_price", "last_hit_at", "last_hit_date",
+        "last_booking_url", "last_hit_booking_url",
     }
     filtered = {k: v for k, v in fields.items() if k in allowed}
     if not filtered:

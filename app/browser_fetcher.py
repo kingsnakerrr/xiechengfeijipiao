@@ -481,6 +481,77 @@ async def fetch_ctrip_via_browser(
                         if best_valid:
                             best_valid.sort(key=lambda x: x["price"])
                             cheapest = best_valid[0]
+                            direct_book_url = ""
+
+                            # Best-effort: click "订票" on the cheapest valid card, then click the 1st "预订"
+                            # to capture the direct checkout page URL (works when a logged-in Ctrip cookie is provided).
+                            try:
+                                target_price_val = int(cheapest["price"])
+                                expanded = await page.evaluate(
+                                    """(targetPrice) => {
+                                        const selectors = ['.flight-box', '.flight-item', '[class*="flight-item"]', '[class*="FlightItem"]', '[class*="flight-row"]'];
+                                        let cards = [];
+                                        for (const sel of selectors) {
+                                            const found = Array.from(document.querySelectorAll(sel));
+                                            if (found.length > 0) { cards = found; break; }
+                                        }
+                                        for (const card of cards) {
+                                            const txt = (card.innerText || '');
+                                            const m = txt.match(/[¥￥]\\s*([\\d,]{2,7})/);
+                                            if (!m) continue;
+                                            const p = parseInt(m[1].replace(/,/g, ''), 10);
+                                            if (p !== targetPrice) continue;
+                                            const btns = Array.from(card.querySelectorAll('button, span, div, a'));
+                                            const expandBtn = btns.find(b => {
+                                                const t = (b.innerText || '').trim();
+                                                return t === '订票' || t.startsWith('订票');
+                                            });
+                                            if (expandBtn) {
+                                                expandBtn.click();
+                                                return true;
+                                            }
+                                        }
+                                        return false;
+                                    }""",
+                                    target_price_val,
+                                )
+                                if expanded:
+                                    await asyncio.sleep(1.5)
+                                    pages_before = list(context.pages)
+                                    orig_url = page.url
+                                    clicked_book = await page.evaluate(
+                                        """() => {
+                                            const btns = Array.from(document.querySelectorAll('button, span, div, a'));
+                                            const bookBtn = btns.find(b => (b.innerText || '').trim() === '预订');
+                                            if (bookBtn) {
+                                                bookBtn.click();
+                                                return true;
+                                            }
+                                            return false;
+                                        }"""
+                                    )
+                                    if clicked_book:
+                                        for _ in range(12):
+                                            await asyncio.sleep(0.5)
+                                            # Check if a new checkout tab opened
+                                            if len(context.pages) > len(pages_before):
+                                                new_page = context.pages[-1]
+                                                try:
+                                                    await new_page.wait_for_load_state("domcontentloaded", timeout=4000)
+                                                except Exception:
+                                                    pass
+                                                cand = new_page.url or ""
+                                                if "book" in cand.lower() or "order" in cand.lower():
+                                                    direct_book_url = cand
+                                                await new_page.close()
+                                                break
+                                            # Or same-tab navigation to checkout
+                                            if page.url != orig_url and ("book" in page.url.lower() or "order" in page.url.lower()):
+                                                direct_book_url = page.url
+                                                break
+                            except Exception as book_exc:
+                                logger.debug("Direct booking URL capture skipped: %s", book_exc)
+
                             records.append(
                                 {
                                     "flight_date": d_str,
@@ -488,6 +559,7 @@ async def fetch_ctrip_via_browser(
                                     "airline": cheapest.get("airline", ""),
                                     "flight_no": cheapest.get("flight_no", ""),
                                     "transit_visa": bool(cheapest.get("transit_visa", False)),
+                                    "book_url": direct_book_url,
                                     "source": "ctrip_browser",
                                 }
                             )

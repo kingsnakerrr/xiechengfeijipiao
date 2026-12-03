@@ -140,8 +140,11 @@ class MonitorScheduler:
                 best = records[0]
                 best_price = int(best["price"])
                 best_date = best["flight_date"]
+                best_book_url = (best.get("book_url") or "").strip()
                 updates["last_lowest_price"] = best_price
                 updates["last_lowest_date"] = best_date
+                if best_book_url:
+                    updates["last_booking_url"] = best_book_url
 
                 # Check price threshold
                 target_price = int(task["target_price"])
@@ -149,6 +152,8 @@ class MonitorScheduler:
                     updates["last_hit_price"] = best_price
                     updates["last_hit_at"] = now_iso
                     updates["last_hit_date"] = best_date
+                    if best_book_url:
+                        updates["last_hit_booking_url"] = best_book_url
                     should_notify = force_notify
                     if not should_notify:
                         last_notified_at = task.get("last_notified_at") or ""
@@ -179,6 +184,7 @@ class MonitorScheduler:
                                 flight_no=best.get("flight_no", ""),
                                 source=best.get("source", "ctrip"),
                                 transit_visa=bool(best.get("transit_visa", False)),
+                                book_url=best_book_url,
                             )
                             ok, detail = await send_telegram_message(bot_token, channel_id, text, tg_proxy)
                             notified = ok
@@ -235,6 +241,7 @@ class MonitorScheduler:
                                 flight_no=best.get("flight_no", ""),
                                 source=best.get("source", "ctrip"),
                                 transit_visa=bool(best.get("transit_visa", False)),
+                                book_url=best_book_url,
                             )
                             ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text, tg_proxy)
                             notified = ok_rep

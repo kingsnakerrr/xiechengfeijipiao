@@ -86,9 +86,10 @@ def format_price_alert_message(
     flight_no: str = "",
     source: str = "ctrip",
     transit_visa: bool = False,
+    book_url: str = "",
 ) -> str:
     route = f"{html.escape(task['from_city'])} ({task['from_code']}) ✈️ {html.escape(task['to_city'])} ({task['to_code']})"
-    booking_url = build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
+    booking_url = (book_url or "").strip() or build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
     diff = int(task["target_price"]) - int(price)
     tag = "🧪 [模拟测试] " if source == "demo" else "🔥 "
     visa_status = "⚠️ 需过境签" if transit_visa else "✅ 无需过境签"
@@ -119,9 +120,10 @@ def format_periodic_report_message(
     flight_no: str = "",
     source: str = "ctrip",
     transit_visa: bool = False,
+    book_url: str = "",
 ) -> str:
     route = f"{html.escape(task['from_city'])} ({task['from_code']}) ✈️ {html.escape(task['to_city'])} ({task['to_code']})"
-    booking_url = build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
+    booking_url = (book_url or "").strip() or build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
     target = int(task["target_price"])
     if price <= target:
         diff_text = f"已低于目标 ¥{target}（省 ¥{target - price}）"
