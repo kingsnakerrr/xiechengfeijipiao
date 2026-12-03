@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
+from .cities import resolve_city_name
 from .ctrip import build_ctrip_booking_url
 from .database import get_all_settings, list_tasks
 
@@ -88,7 +89,9 @@ def format_price_alert_message(
     transit_visa: bool = False,
     book_url: str = "",
 ) -> str:
-    route = f"{html.escape(task['from_city'])} ({task['from_code']}) ✈️ {html.escape(task['to_city'])} ({task['to_code']})"
+    from_cn = resolve_city_name(task["from_code"], task["from_city"])
+    to_cn = resolve_city_name(task["to_code"], task["to_city"])
+    route = f"{html.escape(from_cn)} ({task['from_code']}) ✈️ {html.escape(to_cn)} ({task['to_code']})"
     booking_url = (book_url or "").strip() or build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
     diff = int(task["target_price"]) - int(price)
     tag = "🧪 [模拟测试] " if source == "demo" else "🔥 "
@@ -122,7 +125,9 @@ def format_periodic_report_message(
     transit_visa: bool = False,
     book_url: str = "",
 ) -> str:
-    route = f"{html.escape(task['from_city'])} ({task['from_code']}) ✈️ {html.escape(task['to_city'])} ({task['to_code']})"
+    from_cn = resolve_city_name(task["from_code"], task["from_city"])
+    to_cn = resolve_city_name(task["to_code"], task["to_city"])
+    route = f"{html.escape(from_cn)} ({task['from_code']}) ✈️ {html.escape(to_cn)} ({task['to_code']})"
     booking_url = (book_url or "").strip() or build_ctrip_booking_url(task["from_code"], task["to_code"], flight_date)
     target = int(task["target_price"])
     if price <= target:

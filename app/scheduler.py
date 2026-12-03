@@ -199,8 +199,8 @@ class MonitorScheduler:
                     if best_book_url:
                         updates["min_ever_booking_url"] = best_book_url
 
-                notify_hit_enabled = settings.get("tg_notify_hit", "1") == "1"
-                notify_periodic_enabled = settings.get("tg_notify_periodic", "1") == "1"
+                notify_hit_enabled = (settings.get("tg_notify_hit", "1") == "1") and bool(task.get("notify_hit", 1))
+                notify_periodic_enabled = (settings.get("tg_notify_periodic", "1") == "1") and bool(task.get("notify_periodic", 1))
                 bot_token = settings.get("tg_bot_token", "").strip()
                 channel_id = settings.get("tg_channel_id", "").strip()
 

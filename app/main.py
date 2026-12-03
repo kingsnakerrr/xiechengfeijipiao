@@ -117,10 +117,12 @@ class TaskCreateRequest(BaseModel):
     start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     end_date: Optional[str] = None
     target_price: int = Field(..., ge=1, le=999999)
-    interval_seconds: int = Field(300, ge=30, le=86400)
+    interval_seconds: int = Field(70, ge=30, le=86400)
     cooldown_minutes: int = Field(60, ge=1, le=10080)
     report_interval_minutes: int = Field(0, ge=0, le=10080)
     include_transit_visa: bool = False
+    notify_hit: bool = True
+    notify_periodic: bool = True
     enabled: bool = True
 
 
@@ -138,6 +140,8 @@ class TaskUpdateRequest(BaseModel):
     cooldown_minutes: Optional[int] = None
     report_interval_minutes: Optional[int] = Field(default=None, ge=0, le=10080)
     include_transit_visa: Optional[bool] = None
+    notify_hit: Optional[bool] = None
+    notify_periodic: Optional[bool] = None
     enabled: Optional[bool] = None
 
 
@@ -348,6 +352,10 @@ async def api_update_task(task_id: int, req: TaskUpdateRequest, _user: str = Dep
         updates["enabled"] = 1 if updates["enabled"] else 0
     if "include_transit_visa" in updates:
         updates["include_transit_visa"] = 1 if updates["include_transit_visa"] else 0
+    if "notify_hit" in updates:
+        updates["notify_hit"] = 1 if updates["notify_hit"] else 0
+    if "notify_periodic" in updates:
+        updates["notify_periodic"] = 1 if updates["notify_periodic"] else 0
     if "from_code" in updates:
         updates["from_code"] = updates["from_code"].upper()
     if "to_code" in updates:

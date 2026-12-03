@@ -76,6 +76,8 @@ CITY_CODE_MAP = {c["code"].upper(): c["name"] for c in CITIES}
 
 def resolve_city_name(code: str, fallback: str = "") -> str:
     code_up = (code or "").strip().upper()
+    if code_up in CITY_CODE_MAP:
+        return CITY_CODE_MAP[code_up]
     if fallback and fallback.strip().upper() != code_up:
         return fallback.strip()
-    return CITY_CODE_MAP.get(code_up, fallback or code_up)
+    return code_up

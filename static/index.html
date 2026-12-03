@@ -202,9 +202,9 @@
     .pill-btn {
       display: inline-flex;
       align-items: center;
-      padding: 2px 8px;
-      border-radius: 6px;
-      font-size: 11px;
+      padding: 6px 13px;
+      border-radius: 8px;
+      font-size: 14px;
       font-weight: 600;
       text-decoration: none !important;
       cursor: pointer;
@@ -251,12 +251,12 @@
       margin-bottom: 14px;
       border-bottom: 1px solid rgba(51, 65, 85, 0.7);
     }
-    .pub-route { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 16px; font-weight: 700; }
-    .pub-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .pub-route { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 20px; font-weight: 700; }
+    .pub-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; font-size: 16px; color: #cbd5e1; margin-top: 8px; }
     .pub-blocks {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
+      gap: 14px;
       align-items: stretch;
     }
     @media (max-width: 860px) {
@@ -266,17 +266,17 @@
       background: #0f172a;
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px 14px;
+      padding: 16px 18px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
     }
     .pub-block-hit { border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.06); }
-    .pub-block-label { font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .pub-block-price { font-size: 22px; font-weight: 700; line-height: 1.2; margin-top: 4px; }
-    .pub-block-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
-    .pub-block-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .pub-block-label { font-size: 16px; font-weight: 600; color: #cbd5e1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pub-block-price { font-size: 28px; font-weight: 700; line-height: 1.25; margin-top: 6px; }
+    .pub-block-sub { font-size: 15px; color: var(--muted); margin-top: 6px; }
+    .pub-block-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 
     /* Modal */
     .modal-backdrop {
@@ -527,11 +527,11 @@
 
             <div class="switch-row">
               <input type="checkbox" id="setNotifyHit" checked />
-              <label for="setNotifyHit">命中目标低价时立即推送提醒到 Telegram 频道（默认勾选）</label>
+              <label for="setNotifyHit">【全局总开关】允许推送「命中目标低价」提醒到 Telegram 频道（默认勾选）</label>
             </div>
             <div class="switch-row">
               <input type="checkbox" id="setNotifyPeriodic" checked />
-              <label for="setNotifyPeriodic">每次后台刷新完成后实时推送最新最低价到 Telegram 频道（默认勾选）</label>
+              <label for="setNotifyPeriodic">【全局总开关】允许推送「每次刷新最新最低价」到 Telegram 频道（默认勾选）</label>
             </div>
             <div class="switch-row">
               <input type="checkbox" id="setBotCommands" />
@@ -676,8 +676,20 @@
           </div>
           <div class="field">
             <label>后台刷新间隔（秒）</label>
-            <input type="number" id="intervalSeconds" value="300" min="30" max="86400" required />
-            <small>每轮刷新完成后立刻更新网页并按设置推送到 TG 频道（无冷却限制）</small>
+            <input type="number" id="intervalSeconds" value="70" min="30" max="86400" required />
+            <small>默认 70 秒；每轮刷新完成后立刻更新网页并按设置推送到 TG 频道（无冷却限制）</small>
+          </div>
+        </div>
+
+        <div style="margin-top:6px; padding:10px 12px; border-radius:8px; background:#0f172a; border:1px solid var(--border);">
+          <div style="font-size:12px; color:var(--muted); margin-bottom:6px;">本任务 Telegram 通知开关（需同时开启全局总开关才生效）</div>
+          <div class="switch-row" style="margin:6px 0; font-size:13px;">
+            <input type="checkbox" id="taskNotifyHit" checked />
+            <label for="taskNotifyHit">本任务命中目标低价时立即推送</label>
+          </div>
+          <div class="switch-row" style="margin:6px 0; font-size:13px;">
+            <input type="checkbox" id="taskNotifyPeriodic" checked />
+            <label for="taskNotifyPeriodic">本任务每次刷新完成实时推送最新最低价</label>
           </div>
         </div>
 
@@ -1082,6 +1094,15 @@
       if (e.target.value !== "CUSTOM") $("toCode").value = e.target.value;
     });
 
+    // Auto-sync city dropdown when user types a 3-letter IATA code directly
+    function syncSelectFromCode(inputEl, selectEl) {
+      const code = inputEl.value.trim().toUpperCase();
+      const matched = Array.from(selectEl.options).find((o) => o.value === code);
+      selectEl.value = matched ? code : "CUSTOM";
+    }
+    $("fromCode").addEventListener("input", () => syncSelectFromCode($("fromCode"), $("fromCitySelect")));
+    $("toCode").addEventListener("input", () => syncSelectFromCode($("toCode"), $("toCitySelect")));
+
     // Date mode switch
     $("dateMode").addEventListener("change", (e) => {
       const isRange = e.target.value === "range";
@@ -1108,8 +1129,10 @@
       $("startDateLabel").textContent = "出发日期 *";
       $("endDate").required = false;
       $("targetPrice").value = "500";
-      $("intervalSeconds").value = "300";
+      $("intervalSeconds").value = "70";
       $("includeTransitVisa").value = "0";
+      $("taskNotifyHit").checked = true;
+      $("taskNotifyPeriodic").checked = true;
       setDefaultDates();
       $("taskModal").classList.remove("hidden");
     });
@@ -1139,6 +1162,8 @@
       $("targetPrice").value = t.target_price;
       $("intervalSeconds").value = t.interval_seconds;
       $("includeTransitVisa").value = t.include_transit_visa ? "1" : "0";
+      $("taskNotifyHit").checked = t.notify_hit !== 0;
+      $("taskNotifyPeriodic").checked = t.notify_periodic !== 0;
       $("taskModal").classList.remove("hidden");
     };
 
@@ -1150,12 +1175,12 @@
     $("taskForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const editingId = $("editingTaskId").value.trim();
-      const fromOpt = $("fromCitySelect").selectedOptions[0];
-      const toOpt = $("toCitySelect").selectedOptions[0];
       const fromCode = $("fromCode").value.trim().toUpperCase();
       const toCode = $("toCode").value.trim().toUpperCase();
-      const fromCity = fromOpt && fromOpt.value !== "CUSTOM" ? fromOpt.dataset.name : fromCode;
-      const toCity = toOpt && toOpt.value !== "CUSTOM" ? toOpt.dataset.name : toCode;
+      const fromMatched = cities.find((c) => c.code === fromCode);
+      const toMatched = cities.find((c) => c.code === toCode);
+      const fromCity = fromMatched ? fromMatched.name : fromCode;
+      const toCity = toMatched ? toMatched.name : toCode;
       const dateMode = $("dateMode").value;
       const startDate = $("startDate").value;
       const endDate = dateMode === "range" ? $("endDate").value : startDate;
@@ -1171,6 +1196,8 @@
         target_price: parseInt($("targetPrice").value, 10),
         interval_seconds: parseInt($("intervalSeconds").value, 10),
         include_transit_visa: $("includeTransitVisa").value === "1",
+        notify_hit: $("taskNotifyHit").checked,
+        notify_periodic: $("taskNotifyPeriodic").checked,
       };
 
       try {
@@ -1258,7 +1285,9 @@
             <td>${priceHtml}</td>
             <td>
               每 ${t.interval_seconds} 秒<br>
-              <span style="color:var(--muted);font-size:11px;">每次刷新实时推送</span>
+              <span style="color:var(--muted);font-size:11px;">
+                ${t.notify_hit !== 0 ? "命中推" : "命中关"} · ${t.notify_periodic !== 0 ? "实时推" : "实时关"}
+              </span>
             </td>
             <td>
               ${statusBadge(t)}<br>
