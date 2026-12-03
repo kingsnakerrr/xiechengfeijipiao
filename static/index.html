@@ -315,7 +315,7 @@
           <div class="card-header">
             <div class="card-title">🌐 实时机票低价监控看板（公开展示）</div>
             <div style="display:flex; align-items:center; gap:10px;">
-              <span style="font-size:12px; color:#34d399;">● 自动每 3 秒刷新</span>
+              <span id="liveSyncBadge" style="font-size:12px; color:#34d399;">● 实时推送同步（后台刷新完自动更新）</span>
               <button class="btn btn-outline btn-sm" id="refreshPublicBtn">立即刷新</button>
             </div>
           </div>
@@ -327,7 +327,7 @@
                   <th>设置起飞时间</th>
                   <th>创建时间</th>
                   <th>最新低价</th>
-                  <th>最近命中目标低价（价格 & 时间）</th>
+                  <th>设置价格 / 历史最低 & 命中</th>
                   <th>监控状态</th>
                   <th>详情 / 购票</th>
                 </tr>
@@ -453,6 +453,14 @@
               </div>
             </div>
 
+            <div class="switch-row">
+              <input type="checkbox" id="setNotifyHit" checked />
+              <label for="setNotifyHit">推送「命中目标低价」实时提醒到 Telegram 频道（默认勾选）</label>
+            </div>
+            <div class="switch-row">
+              <input type="checkbox" id="setNotifyPeriodic" checked />
+              <label for="setNotifyPeriodic">推送「定时播报当前最低价」到 Telegram 频道（默认勾选）</label>
+            </div>
             <div class="switch-row">
               <input type="checkbox" id="setBotCommands" />
               <label for="setBotCommands">启用 Telegram 管理员交互命令（仅响应上方配置的 Admin ID）</label>
@@ -633,15 +641,19 @@
           <div><span style="color:var(--muted)">设置起飞时间：</span><span id="detDepart"></span></div>
           <div><span style="color:var(--muted)">监控设置低价：</span><strong id="detTarget" style="color:#fbbf24"></strong></div>
           <div><span style="color:var(--muted)">当前最新低价：</span><strong id="detLatest" style="color:#34d399"></strong></div>
-          <div><span style="color:var(--muted)">最近命中低价：</span><span id="detHit"></span></div>
+          <div><span style="color:var(--muted)">历史最低价：</span><strong id="detMinEver" style="color:#60a5fa"></strong></div>
+          <div><span style="color:var(--muted)">最近命中目标低价：</span><span id="detHit"></span></div>
         </div>
         <div id="detMsg" style="margin-top:8px; font-size:12px; color:var(--muted);"></div>
         <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
-          <a id="detBuyLatestLink" href="#" target="_blank" class="btn btn-primary" style="flex:1; min-width:200px; text-decoration:none;">
-            🛒 购买最新低价航班 ↗
+          <a id="detBuyLatestLink" href="#" target="_blank" class="btn btn-primary" style="flex:1; min-width:170px; text-decoration:none;">
+            🛒 购买最新低价 ↗
           </a>
-          <a id="detBuyHitLink" href="#" target="_blank" class="btn btn-success hidden" style="flex:1; min-width:200px; text-decoration:none;">
-            🎯 购买最近命中目标低价航班 ↗
+          <a id="detBuyMinEverLink" href="#" target="_blank" class="btn btn-outline hidden" style="flex:1; min-width:170px; text-decoration:none;">
+            ⭐ 购买历史最低价 ↗
+          </a>
+          <a id="detBuyHitLink" href="#" target="_blank" class="btn btn-success hidden" style="flex:1; min-width:170px; text-decoration:none;">
+            🎯 购买命中目标低价 ↗
           </a>
         </div>
       </div>
@@ -653,6 +665,7 @@
               <th>价格</th>
               <th>航班 / 来源</th>
               <th>采集时间</th>
+              <th>购票</th>
             </tr>
           </thead>
           <tbody id="priceHistoryBody"></tbody>
@@ -821,12 +834,23 @@
               + ` <a href="${t.booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>`;
           }
 
-          let hitHtml = `<span style="color:var(--muted)">暂无</span>`;
+          let hitHtml = `<div style="margin-bottom:4px;"><span style="color:#fbbf24;font-weight:600;">目标 ≤ ¥${t.target_price}</span></div>`;
+          if (t.min_ever_price !== null) {
+            const minTime = t.min_ever_at ? t.min_ever_at.replace("T", " ") : "";
+            hitHtml += `<div style="font-size:12px;">历史最低: <strong style="color:#60a5fa">¥${t.min_ever_price}</strong>`
+              + (t.min_ever_booking_url ? ` <a href="${t.min_ever_booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>` : "")
+              + (minTime ? `<br><span style="color:var(--muted);font-size:11px;">${minTime}</span>` : "")
+              + `</div>`;
+          } else {
+            hitHtml += `<div style="font-size:12px;color:var(--muted);">历史最低: 暂无</div>`;
+          }
           if (t.last_hit_price !== null) {
             const hitTime = t.last_hit_at ? t.last_hit_at.replace("T", " ") : "";
-            hitHtml = `<span class="price-hit">¥${t.last_hit_price}</span>`
+            hitHtml += `<div style="font-size:12px;margin-top:3px;">命中目标: <span class="price-hit">¥${t.last_hit_price}</span>`
               + (t.hit_booking_url ? ` <a href="${t.hit_booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>` : "")
-              + `<br><span style="color:var(--muted);font-size:11px;">${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}</span>`;
+              + `<br><span style="color:var(--muted);font-size:11px;">${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}</span></div>`;
+          } else {
+            hitHtml += `<div style="font-size:11px;color:var(--muted);margin-top:2px;">命中目标: 暂无</div>`;
           }
 
           const checkedText = t.last_checked_at ? t.last_checked_at.replace("T", " ") : "尚未刷新";
@@ -871,11 +895,20 @@
         $("detLatest").textContent = t.last_lowest_price !== null
           ? `¥${t.last_lowest_price}（出发日 ${t.last_lowest_date || t.start_date}）`
           : "暂无";
+        $("detMinEver").textContent = t.min_ever_price !== null
+          ? `¥${t.min_ever_price}（${(t.min_ever_at || "").replace("T", " ")}）`
+          : "暂无";
         $("detHit").textContent = t.last_hit_price !== null
           ? `¥${t.last_hit_price}（${(t.last_hit_at || "").replace("T", " ")}）`
           : "暂无";
         $("detMsg").textContent = t.last_message ? `最近刷新说明：${t.last_message}` : "";
         $("detBuyLatestLink").href = t.booking_url || "#";
+        if (t.min_ever_price !== null && t.min_ever_booking_url) {
+          $("detBuyMinEverLink").href = t.min_ever_booking_url;
+          $("detBuyMinEverLink").classList.remove("hidden");
+        } else {
+          $("detBuyMinEverLink").classList.add("hidden");
+        }
         if (t.last_hit_price !== null && t.hit_booking_url) {
           $("detBuyHitLink").href = t.hit_booking_url;
           $("detBuyHitLink").classList.remove("hidden");
@@ -886,28 +919,38 @@
         $("taskDetailSummary").classList.add("hidden");
         $("priceModalTitle").textContent = "最近采集低价明细";
       }
-      $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">加载中...</td></tr>`;
+      $("priceHistoryBody").innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);">加载中...</td></tr>`;
       $("priceModal").classList.remove("hidden");
       try {
         const resp = await fetch(`/api/public/tasks/${id}/prices?limit=50`);
         const data = await resp.json();
         const list = data.records || [];
+        const tgt = data.target_price || (t ? t.target_price : null);
         if (!list.length) {
-          $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">暂无采集记录</td></tr>`;
+          $("priceHistoryBody").innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);">暂无采集记录</td></tr>`;
           return;
         }
-        $("priceHistoryBody").innerHTML = list.map((r) => `
+        $("priceHistoryBody").innerHTML = list.map((r) => {
+          const isHit = tgt !== null && r.price <= tgt;
+          return `
           <tr>
             <td><code>${r.flight_date}</code></td>
-            <td><strong>¥${r.price}</strong></td>
+            <td>
+              <strong style="color:${isHit ? "#34d399" : "#f8fafc"}">¥${r.price}</strong>
+              ${isHit ? `<span class="badge badge-green">达标</span>` : ""}
+            </td>
             <td>
               ${r.airline || ""} ${r.flight_no || ""}
               ${r.transit_visa ? `<span class="badge badge-yellow">需过境签</span>` : `<span class="badge badge-green">无需过境签</span>`}
               <span class="badge badge-gray">${r.source}</span>
             </td>
-            <td style="color:var(--muted)">${(r.recorded_at || "").replace("T", " ")}</td>
+            <td style="color:var(--muted);white-space:nowrap;">${(r.recorded_at || "").replace("T", " ")}</td>
+            <td>
+              <a href="${r.book_url || "#"}" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;white-space:nowrap;">购票 ↗</a>
+            </td>
           </tr>
-        `).join("");
+        `;
+        }).join("");
       } catch (err) {
         showToast("加载价格明细失败", true);
       }
@@ -1174,31 +1217,7 @@
     };
 
     window.viewPrices = async (id, title) => {
-      $("priceModalTitle").textContent = `${title} - 最近采集低价明细`;
-      $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">加载中...</td></tr>`;
-      $("priceModal").classList.remove("hidden");
-      try {
-        const data = await api(`/api/tasks/${id}/prices?limit=60`);
-        const list = data.records || [];
-        if (!list.length) {
-          $("priceHistoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);">暂无采集记录</td></tr>`;
-          return;
-        }
-        $("priceHistoryBody").innerHTML = list.map((r) => `
-          <tr>
-            <td><code>${r.flight_date}</code></td>
-            <td><strong>¥${r.price}</strong></td>
-            <td>
-              ${r.airline || ""} ${r.flight_no || ""}
-              ${r.transit_visa ? `<span class="badge badge-yellow">需过境签</span>` : `<span class="badge badge-green">无需过境签</span>`}
-              <span class="badge badge-gray">${r.source}</span>
-            </td>
-            <td style="color:var(--muted)">${(r.recorded_at || "").replace("T", " ")}</td>
-          </tr>
-        `).join("");
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      return window.viewPublicPrices(id);
     };
 
     // Alerts
@@ -1237,6 +1256,8 @@
       $("setBotId").value = s.tg_bot_id || "";
       $("setChannelId").value = s.tg_channel_id || "";
       $("setAdminId").value = s.tg_admin_id || "";
+      $("setNotifyHit").checked = s.tg_notify_hit !== false;
+      $("setNotifyPeriodic").checked = s.tg_notify_periodic !== false;
       $("setBotCommands").checked = !!s.tg_enable_bot_commands;
       $("setTgProxy").value = s.tg_proxy || "";
       $("setCookie").value = s.ctrip_cookie || "";
@@ -1260,6 +1281,8 @@
             tg_bot_id: $("setBotId").value.trim(),
             tg_channel_id: $("setChannelId").value.trim(),
             tg_admin_id: $("setAdminId").value.trim(),
+            tg_notify_hit: $("setNotifyHit").checked,
+            tg_notify_periodic: $("setNotifyPeriodic").checked,
             tg_enable_bot_commands: $("setBotCommands").checked,
             tg_proxy: $("setTgProxy").value.trim(),
             ctrip_cookie: $("setCookie").value.trim(),
@@ -1336,25 +1359,41 @@
     $("refreshListBtn").addEventListener("click", loadTasks);
     $("refreshAlertsBtn").addEventListener("click", loadAlerts);
 
-    // Auto refresh public board every 3s, admin tasks every 10s
-    let _pubRefreshing = false;
-    setInterval(async () => {
-      if (activeTab === "public" && !_pubRefreshing && !document.hidden) {
-        _pubRefreshing = true;
-        try {
-          await loadPublicTasks();
-        } catch (_) {
-        } finally {
-          _pubRefreshing = false;
-        }
-      }
-    }, 3000);
+    // Real-time SSE push: updates frontend immediately when backend finishes a scheduled/manual refresh
+    function connectLiveEvents() {
+      try {
+        const es = new EventSource("/api/public/events");
+        es.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data || "{}");
+            if (msg.type === "tasks_updated") {
+              loadPublicTasks().catch(() => {});
+              if (isAdmin) {
+                loadTasks().catch(() => {});
+                if (activeTab === "alerts") loadAlerts().catch(() => {});
+              }
+            }
+          } catch (_) {}
+        };
+        es.onopen = () => {
+          const b = $("liveSyncBadge");
+          if (b) { b.textContent = "● 实时推送同步（后台刷新完自动更新）"; b.style.color = "#34d399"; }
+        };
+        es.onerror = () => {
+          const b = $("liveSyncBadge");
+          if (b) { b.textContent = "● 重连同步中..."; b.style.color = "#fbbf24"; }
+        };
+      } catch (_) {}
+    }
+    connectLiveEvents();
 
+    // Gentle 60s fallback sync in case SSE connection was interrupted
     setInterval(() => {
-      if (activeTab === "tasks" && isAdmin && !document.hidden) {
-        loadTasks().catch(() => {});
+      if (!document.hidden) {
+        if (activeTab === "public") loadPublicTasks().catch(() => {});
+        if (activeTab === "tasks" && isAdmin) loadTasks().catch(() => {});
       }
-    }, 10000);
+    }, 60000);
 
     bootstrap();
   </script>

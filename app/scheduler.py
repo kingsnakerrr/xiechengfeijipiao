@@ -31,6 +31,23 @@ class MonitorScheduler:
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
         self._running_task_ids: set[int] = set()
+        self._event_queues: set[asyncio.Queue] = set()
+
+    def subscribe_events(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue(maxsize=20)
+        self._event_queues.add(q)
+        return q
+
+    def unsubscribe_events(self, q: asyncio.Queue) -> None:
+        self._event_queues.discard(q)
+
+    def broadcast_update(self, task_id: Optional[int] = None) -> None:
+        payload = f'{{"type":"tasks_updated","task_id":{task_id if task_id is not None else "null"}}}'
+        for q in list(self._event_queues):
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -146,6 +163,18 @@ class MonitorScheduler:
                 if best_book_url:
                     updates["last_booking_url"] = best_book_url
 
+                # Track all-time lowest price since task creation
+                prev_min = task.get("min_ever_price")
+                if prev_min is None or best_price <= int(prev_min):
+                    updates["min_ever_price"] = best_price
+                    updates["min_ever_at"] = now_iso
+                    updates["min_ever_date"] = best_date
+                    if best_book_url:
+                        updates["min_ever_booking_url"] = best_book_url
+
+                notify_hit_enabled = settings.get("tg_notify_hit", "1") == "1"
+                notify_periodic_enabled = settings.get("tg_notify_periodic", "1") == "1"
+
                 # Check price threshold
                 target_price = int(task["target_price"])
                 if best_price <= target_price:
@@ -154,8 +183,8 @@ class MonitorScheduler:
                     updates["last_hit_date"] = best_date
                     if best_book_url:
                         updates["last_hit_booking_url"] = best_book_url
-                    should_notify = force_notify
-                    if not should_notify:
+                    should_notify = force_notify and notify_hit_enabled
+                    if not should_notify and notify_hit_enabled:
                         last_notified_at = task.get("last_notified_at") or ""
                         last_notified_price = task.get("last_notified_price")
                         if not last_notified_at:
@@ -216,7 +245,7 @@ class MonitorScheduler:
 
                 # Periodic lowest-price report (even if price > target_price)
                 report_interval = int(task.get("report_interval_minutes") or 0)
-                if not notified and report_interval > 0:
+                if not notified and notify_periodic_enabled and report_interval > 0:
                     should_report = False
                     last_reported_at = task.get("last_reported_at") or ""
                     if not last_reported_at:
@@ -259,6 +288,7 @@ class MonitorScheduler:
                                 updates["last_reported_at"] = now_iso
 
             update_task(task_id, updates)
+            self.broadcast_update(task_id)
             return {
                 "ok": status == "ok",
                 "status": status,

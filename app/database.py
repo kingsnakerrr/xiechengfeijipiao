@@ -112,6 +112,10 @@ def init_db() -> Optional[Tuple[str, str]]:
                 last_hit_date TEXT DEFAULT '',
                 last_booking_url TEXT DEFAULT '',
                 last_hit_booking_url TEXT DEFAULT '',
+                min_ever_price INTEGER DEFAULT NULL,
+                min_ever_at TEXT DEFAULT '',
+                min_ever_date TEXT DEFAULT '',
+                min_ever_booking_url TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -123,6 +127,7 @@ def init_db() -> Optional[Tuple[str, str]]:
                 airline TEXT DEFAULT '',
                 flight_no TEXT DEFAULT '',
                 transit_visa INTEGER NOT NULL DEFAULT 0,
+                book_url TEXT DEFAULT '',
                 source TEXT DEFAULT 'ctrip',
                 recorded_at TEXT NOT NULL,
                 FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
@@ -156,7 +161,12 @@ def init_db() -> Optional[Tuple[str, str]]:
             "ALTER TABLE tasks ADD COLUMN last_hit_date TEXT DEFAULT ''",
             "ALTER TABLE tasks ADD COLUMN last_booking_url TEXT DEFAULT ''",
             "ALTER TABLE tasks ADD COLUMN last_hit_booking_url TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN min_ever_price INTEGER DEFAULT NULL",
+            "ALTER TABLE tasks ADD COLUMN min_ever_at TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN min_ever_date TEXT DEFAULT ''",
+            "ALTER TABLE tasks ADD COLUMN min_ever_booking_url TEXT DEFAULT ''",
             "ALTER TABLE price_records ADD COLUMN transit_visa INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE price_records ADD COLUMN book_url TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(alter_sql)
@@ -171,6 +181,17 @@ def init_db() -> Optional[Tuple[str, str]]:
                 last_hit_at = last_notified_at,
                 last_hit_date = COALESCE(NULLIF(last_lowest_date, ''), start_date)
             WHERE last_hit_price IS NULL AND last_notified_price IS NOT NULL
+            """
+        )
+        # Backfill min_ever from last_lowest if present
+        conn.execute(
+            """
+            UPDATE tasks
+            SET min_ever_price = last_lowest_price,
+                min_ever_at = last_checked_at,
+                min_ever_date = COALESCE(NULLIF(last_lowest_date, ''), start_date),
+                min_ever_booking_url = last_booking_url
+            WHERE min_ever_price IS NULL AND last_lowest_price IS NOT NULL
             """
         )
 
@@ -210,6 +231,8 @@ def init_db() -> Optional[Tuple[str, str]]:
             "tg_channel_id": "",
             "tg_admin_id": "",
             "tg_enable_bot_commands": "1",
+            "tg_notify_hit": "1",
+            "tg_notify_periodic": "1",
             "tg_proxy": "",
             "ctrip_cookie": "",
             "ctrip_proxy": "",
@@ -335,6 +358,7 @@ def update_task(task_id: int, fields: Dict[str, Any]) -> bool:
         "last_notified_at", "last_notified_price", "last_reported_at",
         "last_hit_price", "last_hit_at", "last_hit_date",
         "last_booking_url", "last_hit_booking_url",
+        "min_ever_price", "min_ever_at", "min_ever_date", "min_ever_booking_url",
     }
     filtered = {k: v for k, v in fields.items() if k in allowed}
     if not filtered:
@@ -361,8 +385,8 @@ def add_price_records(task_id: int, records: List[Dict[str, Any]]) -> None:
     with get_db() as conn:
         conn.executemany(
             """
-            INSERT INTO price_records (task_id, flight_date, price, airline, flight_no, transit_visa, source, recorded_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO price_records (task_id, flight_date, price, airline, flight_no, transit_visa, book_url, source, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
@@ -372,6 +396,7 @@ def add_price_records(task_id: int, records: List[Dict[str, Any]]) -> None:
                     r.get("airline", ""),
                     r.get("flight_no", ""),
                     1 if r.get("transit_visa", False) else 0,
+                    (r.get("book_url") or "").strip(),
                     r.get("source", "ctrip"),
                     now,
                 )

@@ -2,13 +2,14 @@
 FastAPI web server for Ctrip Low-Price Flight Monitor.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -146,6 +147,8 @@ class SettingsUpdateRequest(BaseModel):
     tg_channel_id: Optional[str] = None
     tg_admin_id: Optional[str] = None
     tg_enable_bot_commands: Optional[bool] = None
+    tg_notify_hit: Optional[bool] = None
+    tg_notify_periodic: Optional[bool] = None
     tg_proxy: Optional[str] = None
     ctrip_cookie: Optional[str] = None
     ctrip_proxy: Optional[str] = None
@@ -221,6 +224,9 @@ async def api_public_tasks():
                 "last_hit_price": t.get("last_hit_price"),
                 "last_hit_at": t.get("last_hit_at") or "",
                 "last_hit_date": t.get("last_hit_date") or "",
+                "min_ever_price": t.get("min_ever_price"),
+                "min_ever_at": t.get("min_ever_at") or "",
+                "min_ever_date": t.get("min_ever_date") or "",
                 "booking_url": (t.get("last_booking_url") or "").strip() or build_ctrip_booking_url(t["from_code"], t["to_code"], d),
                 "hit_booking_url": (
                     (t.get("last_hit_booking_url") or "").strip()
@@ -228,16 +234,53 @@ async def api_public_tasks():
                     if t.get("last_hit_price") is not None
                     else ""
                 ),
+                "min_ever_booking_url": (
+                    (t.get("min_ever_booking_url") or "").strip()
+                    or build_ctrip_booking_url(t["from_code"], t["to_code"], t.get("min_ever_date") or t["start_date"])
+                    if t.get("min_ever_price") is not None
+                    else ""
+                ),
             }
         )
     return {"tasks": public_list}
 
 
+@app.get("/api/public/events")
+async def api_public_events():
+    """Server-Sent Events stream: notifies frontend immediately when any task finishes refreshing."""
+    q = scheduler.subscribe_events()
+
+    async def event_stream():
+        try:
+            yield "data: {\"type\":\"connected\"}\n\n"
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=25.0)
+                    yield f"data: {msg}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            scheduler.unsubscribe_events(q)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.get("/api/public/tasks/{task_id}/prices")
 async def api_public_task_prices(task_id: int, limit: int = 50):
-    if not get_task(task_id):
+    task = get_task(task_id)
+    if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    return {"records": get_price_records(task_id, limit=min(limit, 100))}
+    recs = get_price_records(task_id, limit=min(limit, 100))
+    for r in recs:
+        if not (r.get("book_url") or "").strip():
+            r["book_url"] = build_ctrip_booking_url(task["from_code"], task["to_code"], r["flight_date"])
+    return {"records": recs, "target_price": task["target_price"]}
 
 
 @app.post("/api/login")
@@ -291,6 +334,7 @@ async def api_create_task(req: TaskCreateRequest, _user: str = Depends(require_a
     if data["date_mode"] == "single" or not data.get("end_date"):
         data["end_date"] = data["start_date"]
     task_id = create_task(data)
+    scheduler.broadcast_update(task_id)
     return {"ok": True, "id": task_id, "task": get_task(task_id)}
 
 
@@ -311,6 +355,7 @@ async def api_update_task(task_id: int, req: TaskUpdateRequest, _user: str = Dep
     if updates.get("date_mode") == "single":
         updates["end_date"] = updates.get("start_date", existing["start_date"])
     update_task(task_id, updates)
+    scheduler.broadcast_update(task_id)
     return {"ok": True, "task": get_task(task_id)}
 
 
@@ -318,6 +363,7 @@ async def api_update_task(task_id: int, req: TaskUpdateRequest, _user: str = Dep
 async def api_delete_task(task_id: int, _user: str = Depends(require_auth)):
     if not delete_task(task_id):
         raise HTTPException(status_code=404, detail="任务不存在")
+    scheduler.broadcast_update(task_id)
     return {"ok": True}
 
 
@@ -331,9 +377,14 @@ async def api_check_task(task_id: int, force_notify: bool = False, _user: str = 
 
 @app.get("/api/tasks/{task_id}/prices")
 async def api_task_prices(task_id: int, limit: int = 100, _user: str = Depends(require_auth)):
-    if not get_task(task_id):
+    task = get_task(task_id)
+    if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    return {"records": get_price_records(task_id, limit=min(limit, 300))}
+    recs = get_price_records(task_id, limit=min(limit, 300))
+    for r in recs:
+        if not (r.get("book_url") or "").strip():
+            r["book_url"] = build_ctrip_booking_url(task["from_code"], task["to_code"], r["flight_date"])
+    return {"records": recs, "target_price": task["target_price"]}
 
 
 @app.get("/api/alerts")
@@ -351,6 +402,8 @@ async def api_get_settings(_user: str = Depends(require_auth)):
         "tg_channel_id": s.get("tg_channel_id", ""),
         "tg_admin_id": s.get("tg_admin_id", ""),
         "tg_enable_bot_commands": s.get("tg_enable_bot_commands", "1") == "1",
+        "tg_notify_hit": s.get("tg_notify_hit", "1") == "1",
+        "tg_notify_periodic": s.get("tg_notify_periodic", "1") == "1",
         "tg_proxy": s.get("tg_proxy", ""),
         "ctrip_cookie": s.get("ctrip_cookie", ""),
         "ctrip_proxy": s.get("ctrip_proxy", ""),
@@ -378,6 +431,10 @@ async def api_update_settings(req: SettingsUpdateRequest, _user: str = Depends(r
         updates["tg_admin_id"] = req.tg_admin_id.strip()
     if req.tg_enable_bot_commands is not None:
         updates["tg_enable_bot_commands"] = "1" if req.tg_enable_bot_commands else "0"
+    if req.tg_notify_hit is not None:
+        updates["tg_notify_hit"] = "1" if req.tg_notify_hit else "0"
+    if req.tg_notify_periodic is not None:
+        updates["tg_notify_periodic"] = "1" if req.tg_notify_periodic else "0"
     if req.tg_proxy is not None:
         updates["tg_proxy"] = req.tg_proxy.strip()
     if req.ctrip_cookie is not None:
