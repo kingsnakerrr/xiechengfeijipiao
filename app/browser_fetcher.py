@@ -484,13 +484,14 @@ async def fetch_ctrip_via_browser(
                             direct_book_url = ""
 
                             # Best-effort: click "订票" on the cheapest valid card, then click the 1st "预订"
-                            # to capture the direct checkout page URL (works when a logged-in Ctrip cookie is provided).
+                            # using real Playwright mouse clicks to capture the direct checkout page URL.
                             try:
                                 target_price_val = int(cheapest["price"])
-                                expanded = await page.evaluate(
+                                # Tag the target "订票" button with a data attribute so Playwright can click it natively
+                                tagged = await page.evaluate(
                                     """(targetPrice) => {
+                                        document.querySelectorAll('[data-agy-target]').forEach(e => e.removeAttribute('data-agy-target'));
                                         function findCardByPrice() {
-                                            // 1) Try known selectors first
                                             const selectors = ['.flight-box', '.flight-item', '[class*="flight-item"]', '[class*="FlightItem"]', '[class*="flight-row"]'];
                                             for (const sel of selectors) {
                                                 const found = Array.from(document.querySelectorAll(sel));
@@ -501,7 +502,6 @@ async def fetch_ctrip_via_browser(
                                                     }
                                                 }
                                             }
-                                            // 2) Fallback: walk up from price element containing ¥targetPrice
                                             const allEls = Array.from(document.querySelectorAll('span, div, dfn, strong, p'));
                                             for (const el of allEls) {
                                                 if (el.children.length > 3) continue;
@@ -524,40 +524,33 @@ async def fetch_ctrip_via_browser(
                                         if (!card) return false;
                                         const btns = Array.from(card.querySelectorAll('button, span, div, a'));
                                         const expandBtn = btns.find(b => {
-                                            if (b.children.length > 2) return false;
+                                            if (b.children.length > 3) return false;
                                             const t = (b.innerText || '').trim();
-                                            return t === '订票' || (t.includes('订票') && t.length <= 6);
+                                            return t === '订票' || (t.includes('订票') && t.length <= 8);
                                         });
                                         if (expandBtn) {
-                                            expandBtn.scrollIntoView({ block: 'center' });
-                                            expandBtn.click();
+                                            expandBtn.setAttribute('data-agy-target', 'expand');
                                             return true;
                                         }
                                         return false;
                                     }""",
                                     target_price_val,
                                 )
+                                expanded = False
+                                if tagged:
+                                    loc = page.locator('[data-agy-target="expand"]').first
+                                    await loc.scroll_into_view_if_needed(timeout=4000)
+                                    await loc.click(timeout=5000, force=True)
+                                    expanded = True
+
                                 if expanded:
                                     await asyncio.sleep(2.0)
                                     pages_before = list(context.pages)
                                     orig_url = page.url
-                                    clicked_book = await page.evaluate(
-                                        """() => {
-                                            const btns = Array.from(document.querySelectorAll('button, span, div, a'));
-                                            const bookBtn = btns.find(b => {
-                                                if (b.children.length > 2 || b.offsetParent === null) return false;
-                                                const t = (b.innerText || '').trim();
-                                                return t === '预订' || t === '预定';
-                                            });
-                                            if (bookBtn) {
-                                                bookBtn.scrollIntoView({ block: 'center' });
-                                                bookBtn.click();
-                                                return true;
-                                            }
-                                            return false;
-                                        }"""
-                                    )
-                                    if clicked_book:
+                                    book_loc = page.locator("button:has-text('预订'), a:has-text('预订'), div:text-is('预订'), span:text-is('预订')").first
+                                    if await book_loc.count() > 0:
+                                        await book_loc.scroll_into_view_if_needed(timeout=4000)
+                                        await book_loc.click(timeout=5000, force=True)
                                         for _ in range(16):
                                             await asyncio.sleep(0.5)
                                             if len(context.pages) > len(pages_before):
@@ -576,12 +569,13 @@ async def fetch_ctrip_via_browser(
                                                 direct_book_url = cur_u
                                                 break
                                 logger.info(
-                                    "Direct booking capture: expanded=%s, url=%s",
+                                    "Direct booking capture: tagged=%s, expanded=%s, url=%s",
+                                    tagged,
                                     expanded,
-                                    direct_book_url[:80] if direct_book_url else "(none)",
+                                    direct_book_url[:100] if direct_book_url else "(none - check if Ctrip cookie is logged in)",
                                 )
                             except Exception as book_exc:
-                                logger.debug("Direct booking URL capture skipped: %s", book_exc)
+                                logger.info("Direct booking URL capture skipped: %s", book_exc)
 
                             records.append(
                                 {
