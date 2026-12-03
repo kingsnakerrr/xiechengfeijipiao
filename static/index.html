@@ -940,10 +940,11 @@
               <div>
                 <div class="pub-block-label">
                   <span>设置目标低价 & 命中记录</span>
-                  <strong style="color:#fbbf24;">目标 ≤ ¥${t.target_price}</strong>
+                  ${t.last_hit_price !== null ? `<span class="badge badge-green">已命中</span>` : `<span style="color:var(--muted);">待触发</span>`}
                 </div>
-                <div class="pub-block-price" style="color:${t.last_hit_price !== null ? "#34d399" : "var(--muted)"}">
-                  ${t.last_hit_price !== null ? `¥${t.last_hit_price}` : "暂无命中"}
+                <div class="pub-block-price" style="display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;">
+                  <span style="color:${t.last_hit_price !== null ? "#34d399" : "var(--muted)"}">${t.last_hit_price !== null ? `¥${t.last_hit_price}` : "暂无命中"}</span>
+                  <span style="color:#fbbf24;">（目标 ≤ ¥${t.target_price}）</span>
                 </div>
                 <div class="pub-block-sub">${t.last_hit_price !== null ? `命中时间：${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}` : "低于或等于目标价时自动记录并推送"}</div>
               </div>

@@ -452,12 +452,18 @@ async def fetch_ctrip_via_browser(
                                 best_valid = valid_flights
                                 latest_filtered_out = filtered_cnt
 
-                        # Full-page scroll sweep after wait completes so virtualized/lower-down cards are all scanned
+                        # Full-page dynamic scroll sweep after wait completes so every virtualized card is scanned
                         all_swept: List[Dict[str, Any]] = list(best_valid)
-                        for scroll_y in (0, 900, 1800, 2700, 3600, 0):
+                        try:
+                            max_h = await page.evaluate("Math.min(document.body ? document.body.scrollHeight : 4000, 9000)")
+                            positions = list(range(0, max(3600, int(max_h)) + 1, 750)) + [0]
+                        except Exception:
+                            positions = [0, 750, 1500, 2250, 3000, 3750, 4500, 0]
+
+                        for scroll_y in positions[:14]:
                             try:
                                 await page.evaluate(f"window.scrollTo(0, {scroll_y})")
-                                await asyncio.sleep(0.8)
+                                await asyncio.sleep(0.7)
                                 s_snap = await page.evaluate(_EXTRACT_JS)
                                 raw_s = s_snap.get("flights") or []
                                 if include_transit_visa:
@@ -485,55 +491,61 @@ async def fetch_ctrip_via_browser(
                             # using real Playwright mouse clicks to capture the direct checkout page URL.
                             try:
                                 target_price_val = int(cheapest["price"])
-                                # Tag the target "订票" button with a data attribute so Playwright can click it natively
-                                tagged = await page.evaluate(
-                                    """(targetPrice) => {
-                                        document.querySelectorAll('[data-agy-target]').forEach(e => e.removeAttribute('data-agy-target'));
-                                        function findCardByPrice() {
-                                            const selectors = ['.flight-box', '.flight-item', '[class*="flight-item"]', '[class*="FlightItem"]', '[class*="flight-row"]'];
-                                            for (const sel of selectors) {
-                                                const found = Array.from(document.querySelectorAll(sel));
-                                                for (const card of found) {
-                                                    const m = (card.innerText || '').match(/[¥￥]\\s*([\\d,]{2,7})/);
-                                                    if (m && parseInt(m[1].replace(/,/g, ''), 10) === targetPrice) {
-                                                        return card;
+                                # Scroll through page if needed to locate the virtualized card with target_price_val
+                                tagged = False
+                                for find_y in (0, 750, 1500, 2250, 3000, 3750, 4500):
+                                    await page.evaluate(f"window.scrollTo(0, {find_y})")
+                                    await asyncio.sleep(0.4)
+                                    tagged = await page.evaluate(
+                                        """(targetPrice) => {
+                                            document.querySelectorAll('[data-agy-target]').forEach(e => e.removeAttribute('data-agy-target'));
+                                            function findCardByPrice() {
+                                                const selectors = ['.flight-box', '.flight-item', '[class*="flight-item"]', '[class*="FlightItem"]', '[class*="flight-row"]'];
+                                                for (const sel of selectors) {
+                                                    const found = Array.from(document.querySelectorAll(sel));
+                                                    for (const card of found) {
+                                                        const m = (card.innerText || '').match(/[¥￥]\\s*([\\d,]{2,7})/);
+                                                        if (m && parseInt(m[1].replace(/,/g, ''), 10) === targetPrice) {
+                                                            return card;
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            const allEls = Array.from(document.querySelectorAll('span, div, dfn, strong, p'));
-                                            for (const el of allEls) {
-                                                if (el.children.length > 3) continue;
-                                                const t = (el.innerText || '').trim();
-                                                const m = t.match(/^[¥￥]\\s*([\\d,]{2,7})\\s*起?$/);
-                                                if (!m || parseInt(m[1].replace(/,/g, ''), 10) !== targetPrice) continue;
-                                                let parent = el.parentElement;
-                                                for (let depth = 0; depth < 7 && parent; depth++) {
-                                                    const pt = (parent.innerText || '').trim();
-                                                    if (pt.length > 35 && pt.length < 1500 && /\\b\\d{2}:\\d{2}\\b/.test(pt)) {
-                                                        return parent;
+                                                const allEls = Array.from(document.querySelectorAll('span, div, dfn, strong, p'));
+                                                for (const el of allEls) {
+                                                    if (el.children.length > 3) continue;
+                                                    const t = (el.innerText || '').trim();
+                                                    const m = t.match(/^[¥￥]\\s*([\\d,]{2,7})\\s*起?$/);
+                                                    if (!m || parseInt(m[1].replace(/,/g, ''), 10) !== targetPrice) continue;
+                                                    let parent = el.parentElement;
+                                                    for (let depth = 0; depth < 7 && parent; depth++) {
+                                                        const pt = (parent.innerText || '').trim();
+                                                        if (pt.length > 35 && pt.length < 1500 && /\\b\\d{2}:\\d{2}\\b/.test(pt)) {
+                                                            return parent;
+                                                        }
+                                                        parent = parent.parentElement;
                                                     }
-                                                    parent = parent.parentElement;
                                                 }
+                                                return null;
                                             }
-                                            return null;
-                                        }
 
-                                        const card = findCardByPrice();
-                                        if (!card) return false;
-                                        const btns = Array.from(card.querySelectorAll('button, span, div, a'));
-                                        const expandBtn = btns.find(b => {
-                                            if (b.children.length > 3) return false;
-                                            const t = (b.innerText || '').trim();
-                                            return t === '订票' || (t.includes('订票') && t.length <= 8);
-                                        });
-                                        if (expandBtn) {
-                                            expandBtn.setAttribute('data-agy-target', 'expand');
-                                            return true;
-                                        }
-                                        return false;
-                                    }""",
-                                    target_price_val,
-                                )
+                                            const card = findCardByPrice();
+                                            if (!card) return false;
+                                            const btns = Array.from(card.querySelectorAll('button, span, div, a'));
+                                            const expandBtn = btns.find(b => {
+                                                if (b.children.length > 3) return false;
+                                                const t = (b.innerText || '').trim();
+                                                return t === '订票' || (t.includes('订票') && t.length <= 8);
+                                            });
+                                            if (expandBtn) {
+                                                expandBtn.setAttribute('data-agy-target', 'expand');
+                                                return true;
+                                            }
+                                            return false;
+                                        }""",
+                                        target_price_val,
+                                    )
+                                    if tagged:
+                                        break
                                 expanded = False
                                 if tagged:
                                     loc = page.locator('[data-agy-target="expand"]').first
