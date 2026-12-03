@@ -482,6 +482,7 @@ async def fetch_ctrip_via_browser(
                             best_valid.sort(key=lambda x: x["price"])
                             cheapest = best_valid[0]
                             direct_book_url = ""
+                            cookie_expired = False
 
                             # Best-effort: click "订票" on the cheapest valid card, then click the 1st "预订"
                             # using real Playwright mouse clicks to capture the direct checkout page URL.
@@ -568,11 +569,25 @@ async def fetch_ctrip_via_browser(
                                             if cur_u != orig_url and "list/oneway" not in cur_u.lower() and "login" not in cur_u.lower():
                                                 direct_book_url = cur_u
                                                 break
+                                        # Check if Ctrip popped up the login modal / redirected to login
+                                        if not direct_book_url and cookie.strip():
+                                            try:
+                                                has_login_modal = await page.evaluate(
+                                                    """() => {
+                                                        const t = (document.body && document.body.innerText) ? document.body.innerText : '';
+                                                        return t.includes('账号密码登录') || t.includes('扫码登录') || t.includes('验证码登录');
+                                                    }"""
+                                                )
+                                                if has_login_modal or "login" in (page.url or "").lower():
+                                                    cookie_expired = True
+                                            except Exception:
+                                                pass
                                 logger.info(
-                                    "Direct booking capture: tagged=%s, expanded=%s, url=%s",
+                                    "Direct booking capture: tagged=%s, expanded=%s, cookie_expired=%s, url=%s",
                                     tagged,
                                     expanded,
-                                    direct_book_url[:100] if direct_book_url else "(none - check if Ctrip cookie is logged in)",
+                                    cookie_expired,
+                                    direct_book_url[:100] if direct_book_url else "(none)",
                                 )
                             except Exception as book_exc:
                                 logger.info("Direct booking URL capture skipped: %s", book_exc)
@@ -585,6 +600,7 @@ async def fetch_ctrip_via_browser(
                                     "flight_no": cheapest.get("flight_no", ""),
                                     "transit_visa": bool(cheapest.get("transit_visa", False)),
                                     "book_url": direct_book_url,
+                                    "cookie_expired": cookie_expired,
                                     "source": "ctrip_browser",
                                 }
                             )

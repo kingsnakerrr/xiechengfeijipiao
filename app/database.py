@@ -235,6 +235,8 @@ def init_db() -> Optional[Tuple[str, str]]:
             "tg_notify_periodic": "1",
             "tg_proxy": "",
             "ctrip_cookie": "",
+            "ctrip_cookie_status": "unknown",
+            "ctrip_cookie_alerted": "0",
             "ctrip_proxy": "",
             "fetch_engine": "browser",
             "browser_max_wait_seconds": "60",

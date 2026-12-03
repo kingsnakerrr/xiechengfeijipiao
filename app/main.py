@@ -406,6 +406,7 @@ async def api_get_settings(_user: str = Depends(require_auth)):
         "tg_notify_periodic": s.get("tg_notify_periodic", "1") == "1",
         "tg_proxy": s.get("tg_proxy", ""),
         "ctrip_cookie": s.get("ctrip_cookie", ""),
+        "ctrip_cookie_status": s.get("ctrip_cookie_status", "unknown"),
         "ctrip_proxy": s.get("ctrip_proxy", ""),
         "fetch_engine": s.get("fetch_engine", "browser"),
         "browser_max_wait_seconds": int(s.get("browser_max_wait_seconds", "35") or "35"),
@@ -438,7 +439,10 @@ async def api_update_settings(req: SettingsUpdateRequest, _user: str = Depends(r
     if req.tg_proxy is not None:
         updates["tg_proxy"] = req.tg_proxy.strip()
     if req.ctrip_cookie is not None:
-        updates["ctrip_cookie"] = req.ctrip_cookie.strip()
+        new_cookie = req.ctrip_cookie.strip()
+        updates["ctrip_cookie"] = new_cookie
+        updates["ctrip_cookie_status"] = "unknown" if new_cookie else "none"
+        updates["ctrip_cookie_alerted"] = "0"
     if req.ctrip_proxy is not None:
         updates["ctrip_proxy"] = req.ctrip_proxy.strip()
     if req.fetch_engine is not None:

@@ -14,6 +14,7 @@ from .database import (
     get_all_settings,
     get_task,
     list_tasks,
+    update_settings,
     update_task,
 )
 from .proxy_manager import proxy_manager
@@ -158,10 +159,36 @@ class MonitorScheduler:
                 best_price = int(best["price"])
                 best_date = best["flight_date"]
                 best_book_url = (best.get("book_url") or "").strip()
+                cookie_expired = bool(best.get("cookie_expired", False))
                 updates["last_lowest_price"] = best_price
                 updates["last_lowest_date"] = best_date
                 if best_book_url:
                     updates["last_booking_url"] = best_book_url
+
+                # Track Ctrip login Cookie validity & alert once via TG when expired
+                if best_book_url:
+                    if settings.get("ctrip_cookie_status") != "ok":
+                        update_settings({"ctrip_cookie_status": "ok", "ctrip_cookie_alerted": "0"})
+                elif cookie_expired:
+                    update_settings({"ctrip_cookie_status": "expired"})
+                    if settings.get("ctrip_cookie_alerted", "0") != "1":
+                        bot_token_c = settings.get("tg_bot_token", "").strip()
+                        admin_raw = settings.get("tg_admin_id", "").strip()
+                        channel_c = settings.get("tg_channel_id", "").strip()
+                        # Prefer Admin TG ID; fall back to channel ID if admin ID not set
+                        target_chats = [a.strip() for a in admin_raw.split(",") if a.strip()]
+                        if not target_chats and channel_c:
+                            target_chats = [channel_c]
+                        if bot_token_c and target_chats:
+                            warn_text = (
+                                "⚠️ <b>携程登录 Cookie 已失效！</b>\n\n"
+                                "后台尝试获取直达下单页链接时触发了携程登录弹窗。\n"
+                                "• 低价监控与推送仍在正常运行（购票链接已自动回退为航班列表页）。\n"
+                                "• 请重新复制已登录携程的 Cookie，前往 Web 后台「TG 机器人 & 设置」更新保存即可恢复直达下单页。"
+                            )
+                            for cid in target_chats:
+                                await send_telegram_message(bot_token_c, cid, warn_text, tg_proxy)
+                            update_settings({"ctrip_cookie_alerted": "1"})
 
                 # Track all-time lowest price since task creation
                 prev_min = task.get("min_ever_price")

@@ -373,6 +373,14 @@
     </header>
 
     <main>
+      <!-- Cookie Expired Alert Banner (Admin) -->
+      <div id="cookieExpiredBanner" class="hidden" style="margin-bottom:16px; padding:12px 16px; border-radius:10px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div style="font-size:13px; color:#fecaca;">
+          ⚠️ <strong>携程登录 Cookie 已失效</strong>：当前购票链接已自动回退为航班列表页（监控仍正常），请前往「TG 机器人 & 设置」更新最新登录 Cookie。
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="switchTab('settings')">立即去更新 Cookie</button>
+      </div>
+
       <!-- Public Homepage Tab -->
       <section id="tab-public">
         <div class="kpi-grid">
@@ -560,9 +568,9 @@
                 <small>直接粘贴 SS / SS-2022 节点链接自动识别启动；仅用于抓携程，不影响 TG 推送</small>
               </div>
               <div class="field">
-                <label>自定义携程 Cookie（可选）</label>
+                <label>自定义携程 Cookie（可选） <span id="cookieStatusBadge" class="badge badge-gray" style="margin-left:6px;">未检测</span></label>
                 <input type="text" id="setCookie" placeholder="可选：从浏览器复制 flights.ctrip.com 的 Cookie" />
-                <small>遇到携程风控限流时可辅助提高成功率</small>
+                <small>遇到携程风控或需要直达下单页链接时填入；失效后会自动发 TG 并在网页顶部提醒</small>
               </div>
             </div>
 
@@ -1350,6 +1358,26 @@
       $("setBotCommands").checked = !!s.tg_enable_bot_commands;
       $("setTgProxy").value = s.tg_proxy || "";
       $("setCookie").value = s.ctrip_cookie || "";
+      const cStatus = s.ctrip_cookie_status || "unknown";
+      const badge = $("cookieStatusBadge");
+      const banner = $("cookieExpiredBanner");
+      if (!s.ctrip_cookie) {
+        badge.className = "badge badge-gray";
+        badge.textContent = "未配置";
+        banner.classList.add("hidden");
+      } else if (cStatus === "expired") {
+        badge.className = "badge badge-red";
+        badge.textContent = "⚠️ 已失效，请更新";
+        banner.classList.remove("hidden");
+      } else if (cStatus === "ok") {
+        badge.className = "badge badge-green";
+        badge.textContent = "✅ 有效（可直达下单页）";
+        banner.classList.add("hidden");
+      } else {
+        badge.className = "badge badge-yellow";
+        badge.textContent = "待下次刷新检测";
+        banner.classList.add("hidden");
+      }
       $("setProxy").value = s.ctrip_proxy || "";
       $("setFetchEngine").value = s.fetch_engine || "browser";
       $("setMaxWait").value = s.browser_max_wait_seconds || 35;
@@ -1459,6 +1487,7 @@
               loadPublicTasks().catch(() => {});
               if (isAdmin) {
                 loadTasks().catch(() => {});
+                loadSettings().catch(() => {});
                 if (activeTab === "alerts") loadAlerts().catch(() => {});
               }
             }
