@@ -345,8 +345,8 @@ async def fetch_ctrip_via_browser(
 
     # Cap browser date range scan to avoid overly long single-cycle runtimes
     scan_dates = dates[:10]
-    max_wait_seconds = max(10, min(120, int(max_wait_seconds)))
-    stable_seconds = max(3, min(30, int(stable_seconds)))
+    max_wait_seconds = max(15, min(300, int(max_wait_seconds)))
+    stable_seconds = max(3, min(120, int(stable_seconds)))
 
     records: List[Dict[str, Any]] = []
     filtered_out_total = 0
@@ -402,42 +402,39 @@ async def fetch_ctrip_via_browser(
                             continue
 
                         start_ts = time.monotonic()
-                        last_change_ts = start_ts
-                        min_wait_seconds = min(20, max_wait_seconds)
-                        clicked_lowest_sort = False
+                        last_sort_ts = start_ts
                         best_seen_price: Optional[int] = None
-                        best_seen_count = 0
-                        latest_valid: List[Dict[str, Any]] = []
+                        best_valid: List[Dict[str, Any]] = []
                         latest_filtered_out = 0
 
-                        # Poll until progressive refresh settles or max_wait_seconds elapses
-                        last_page_title = ""
+                        # Wait the FULL max_wait_seconds (e.g. 60s or 100s) without exiting early,
+                        # periodically clicking "低价优先" so all streaming supplier quotes settle.
                         while (time.monotonic() - start_ts) < max_wait_seconds:
-                            await asyncio.sleep(2.0)
+                            await asyncio.sleep(3.0)
+                            now_ts = time.monotonic()
 
-                            # Click "低价优先" once rendered so cheapest flights sort to the top
-                            if not clicked_lowest_sort:
+                            # Click "低价优先" every ~15s and right before the end so lowest fares stay at top
+                            if (now_ts - last_sort_ts) >= 15 or (max_wait_seconds - (now_ts - start_ts)) <= 6:
                                 try:
-                                    clicked = await page.evaluate(
+                                    await page.evaluate(
                                         """() => {
                                             const els = Array.from(document.querySelectorAll('span, div, button, a, li'));
                                             const btn = els.find(e => (e.innerText || '').trim() === '低价优先');
-                                            if (btn) { btn.click(); return true; }
-                                            return false;
+                                            if (btn) { btn.click(); }
+                                            window.scrollTo(0, 400);
+                                            setTimeout(() => window.scrollTo(0, 0), 300);
                                         }"""
                                     )
-                                    if clicked:
-                                        clicked_lowest_sort = True
-                                        last_change_ts = time.monotonic()
+                                    last_sort_ts = now_ts
+                                    await asyncio.sleep(1.0)
                                 except Exception:
-                                    pass
+                                    last_sort_ts = now_ts
 
                             try:
                                 snap = await page.evaluate(_EXTRACT_JS)
                             except Exception:
                                 continue
 
-                            last_page_title = snap.get("title") or last_page_title
                             if snap.get("hasCaptcha"):
                                 return (
                                     "rate_limited",
@@ -453,47 +450,37 @@ async def fetch_ctrip_via_browser(
                                 valid_flights = [f for f in raw_flights if not f.get("transit_visa")]
                                 filtered_cnt = len(raw_flights) - len(valid_flights)
 
-                            latest_valid = valid_flights
-                            latest_filtered_out = filtered_cnt
-
-                            cur_count = len(valid_flights)
                             cur_min = min((f["price"] for f in valid_flights), default=None)
+                            if cur_min is not None and (best_seen_price is None or cur_min < best_seen_price):
+                                best_seen_price = cur_min
+                                best_valid = valid_flights
+                                latest_filtered_out = filtered_cnt
+                            elif not best_valid and valid_flights:
+                                best_valid = valid_flights
+                                latest_filtered_out = filtered_cnt
 
-                            # Reset stability timer whenever new flights arrive or a lower price appears
-                            if cur_count > best_seen_count or (
-                                cur_min is not None and (best_seen_price is None or cur_min < best_seen_price)
-                            ):
-                                best_seen_count = max(best_seen_count, cur_count)
-                                if cur_min is not None:
-                                    best_seen_price = (
-                                        cur_min if best_seen_price is None else min(best_seen_price, cur_min)
-                                    )
-                                last_change_ts = time.monotonic()
-
-                            elapsed_total = time.monotonic() - start_ts
-                            elapsed_since_change = time.monotonic() - last_change_ts
-                            is_loading = bool(snap.get("isLoading"))
-
-                            # Never exit before min_wait_seconds (default 20s) so streaming low-price quotes finish arriving
-                            if (
-                                elapsed_total >= min_wait_seconds
-                                and cur_min is not None
-                                and not is_loading
-                                and elapsed_since_change >= stable_seconds
-                            ):
-                                logger.info(
-                                    "Ctrip page settled for %s in %.1fs (min=¥%s, flights=%d)",
-                                    d_str,
-                                    elapsed_total,
-                                    cur_min,
-                                    cur_count,
-                                )
-                                break
+                        # Final extraction after full wait completes
+                        try:
+                            final_snap = await page.evaluate(_EXTRACT_JS)
+                            raw_final = final_snap.get("flights") or []
+                            if include_transit_visa:
+                                final_valid = raw_final
+                                final_filtered = 0
+                            else:
+                                final_valid = [f for f in raw_final if not f.get("transit_visa")]
+                                final_filtered = len(raw_final) - len(final_valid)
+                            if final_valid:
+                                final_min = min(f["price"] for f in final_valid)
+                                if best_seen_price is None or final_min <= best_seen_price:
+                                    best_valid = final_valid
+                                    latest_filtered_out = final_filtered
+                        except Exception:
+                            pass
 
                         filtered_out_total += latest_filtered_out
-                        if latest_valid:
-                            latest_valid.sort(key=lambda x: x["price"])
-                            cheapest = latest_valid[0]
+                        if best_valid:
+                            best_valid.sort(key=lambda x: x["price"])
+                            cheapest = best_valid[0]
                             records.append(
                                 {
                                     "flight_date": d_str,

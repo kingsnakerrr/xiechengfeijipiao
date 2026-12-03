@@ -210,8 +210,8 @@ def init_db() -> Optional[Tuple[str, str]]:
             "ctrip_cookie": "",
             "ctrip_proxy": "",
             "fetch_engine": "browser",
-            "browser_max_wait_seconds": "35",
-            "browser_stable_seconds": "8",
+            "browser_max_wait_seconds": "60",
+            "browser_stable_seconds": "15",
             "demo_mode": "0",
         }
         for k, v in defaults.items():

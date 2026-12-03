@@ -471,14 +471,14 @@
                 <small>携程网页会分批加载供应商低价，浏览器模式会等待本页数据刷新稳定后再取值，下轮自动重开新页面避免卡死</small>
               </div>
               <div class="field">
-                <label>单次最长等待页面刷新（秒）</label>
-                <input type="number" id="setMaxWait" value="35" min="10" max="120" />
-                <small>建议 30~45 秒，给足携程后台供应商加载低价的时间</small>
+                <label>每次打开页面等待刷新时长（秒）</label>
+                <input type="number" id="setMaxWait" value="60" min="15" max="300" />
+                <small>默认 60 秒，可设 60~100 秒；严格等满该时长再筛选最低价并推送，下轮重开页面再等</small>
               </div>
               <div class="field">
-                <label>价格稳定判定时间（秒）</label>
-                <input type="number" id="setStableWait" value="8" min="3" max="30" />
-                <small>若页面加载完成且连续 N 秒无更低价出现，则提前结束等待</small>
+                <label>自动重排低价间隔（秒，备用）</label>
+                <input type="number" id="setStableWait" value="15" min="3" max="120" />
+                <small>等待期间会自动定时点击「低价优先」，确保底部刷出的最低价排到最前</small>
               </div>
             </div>
             <div class="form-grid">

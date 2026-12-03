@@ -150,8 +150,8 @@ class SettingsUpdateRequest(BaseModel):
     ctrip_cookie: Optional[str] = None
     ctrip_proxy: Optional[str] = None
     fetch_engine: Optional[str] = Field(default=None, pattern="^(browser|api)$")
-    browser_max_wait_seconds: Optional[int] = Field(default=None, ge=10, le=120)
-    browser_stable_seconds: Optional[int] = Field(default=None, ge=3, le=30)
+    browser_max_wait_seconds: Optional[int] = Field(default=None, ge=15, le=300)
+    browser_stable_seconds: Optional[int] = Field(default=None, ge=3, le=120)
     demo_mode: Optional[bool] = None
 
 
