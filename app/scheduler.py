@@ -174,8 +174,10 @@ class MonitorScheduler:
 
                 notify_hit_enabled = settings.get("tg_notify_hit", "1") == "1"
                 notify_periodic_enabled = settings.get("tg_notify_periodic", "1") == "1"
+                bot_token = settings.get("tg_bot_token", "").strip()
+                channel_id = settings.get("tg_channel_id", "").strip()
 
-                # Check price threshold
+                # 1) Threshold hit alert: notify immediately on every check whenever price <= target_price (no cooldown)
                 target_price = int(task["target_price"])
                 if best_price <= target_price:
                     updates["last_hit_price"] = best_price
@@ -183,27 +185,8 @@ class MonitorScheduler:
                     updates["last_hit_date"] = best_date
                     if best_book_url:
                         updates["last_hit_booking_url"] = best_book_url
-                    should_notify = force_notify and notify_hit_enabled
-                    if not should_notify and notify_hit_enabled:
-                        last_notified_at = task.get("last_notified_at") or ""
-                        last_notified_price = task.get("last_notified_price")
-                        if not last_notified_at:
-                            should_notify = True
-                        elif last_notified_price is not None and best_price < int(last_notified_price):
-                            # Price dropped even lower than last notified price!
-                            should_notify = True
-                        else:
-                            try:
-                                last_n_dt = datetime.fromisoformat(last_notified_at)
-                                cooldown = timedelta(minutes=int(task.get("cooldown_minutes", 60)))
-                                if datetime.now() - last_n_dt >= cooldown:
-                                    should_notify = True
-                            except ValueError:
-                                should_notify = True
 
-                    if should_notify:
-                        bot_token = settings.get("tg_bot_token", "").strip()
-                        channel_id = settings.get("tg_channel_id", "").strip()
+                    if notify_hit_enabled:
                         if bot_token and channel_id:
                             text = format_price_alert_message(
                                 task=task,
@@ -217,7 +200,7 @@ class MonitorScheduler:
                             )
                             ok, detail = await send_telegram_message(bot_token, channel_id, text, tg_proxy)
                             notified = ok
-                            notify_detail = detail
+                            notify_detail = f"命中目标低价: {detail}"
                             add_alert_log(
                                 task_id=task_id,
                                 flight_date=best_date,
@@ -225,7 +208,7 @@ class MonitorScheduler:
                                 target_price=target_price,
                                 channel_id=channel_id,
                                 status="sent" if ok else "failed",
-                                detail=detail,
+                                detail=notify_detail,
                             )
                             if ok:
                                 updates["last_notified_at"] = now_iso
@@ -243,49 +226,33 @@ class MonitorScheduler:
                                 detail=notify_detail,
                             )
 
-                # Periodic lowest-price report (even if price > target_price)
-                report_interval = int(task.get("report_interval_minutes") or 0)
-                if not notified and notify_periodic_enabled and report_interval > 0:
-                    should_report = False
-                    last_reported_at = task.get("last_reported_at") or ""
-                    if not last_reported_at:
-                        should_report = True
-                    else:
-                        try:
-                            last_r_dt = datetime.fromisoformat(last_reported_at)
-                            if datetime.now() - last_r_dt >= timedelta(minutes=report_interval):
-                                should_report = True
-                        except ValueError:
-                            should_report = True
-
-                    if should_report:
-                        bot_token = settings.get("tg_bot_token", "").strip()
-                        channel_id = settings.get("tg_channel_id", "").strip()
-                        if bot_token and channel_id:
-                            rep_text = format_periodic_report_message(
-                                task=task,
-                                flight_date=best_date,
-                                price=best_price,
-                                airline=best.get("airline", ""),
-                                flight_no=best.get("flight_no", ""),
-                                source=best.get("source", "ctrip"),
-                                transit_visa=bool(best.get("transit_visa", False)),
-                                book_url=best_book_url,
-                            )
-                            ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text, tg_proxy)
-                            notified = ok_rep
-                            notify_detail = f"定时播报: {rep_detail}"
-                            add_alert_log(
-                                task_id=task_id,
-                                flight_date=best_date,
-                                price=best_price,
-                                target_price=target_price,
-                                channel_id=channel_id,
-                                status="sent" if ok_rep else "failed",
-                                detail=notify_detail,
-                            )
-                            if ok_rep:
-                                updates["last_reported_at"] = now_iso
+                # 2) Every-refresh latest lowest-price push (follows task interval_seconds directly, no cooldown)
+                if not notified and notify_periodic_enabled:
+                    if bot_token and channel_id:
+                        rep_text = format_periodic_report_message(
+                            task=task,
+                            flight_date=best_date,
+                            price=best_price,
+                            airline=best.get("airline", ""),
+                            flight_no=best.get("flight_no", ""),
+                            source=best.get("source", "ctrip"),
+                            transit_visa=bool(best.get("transit_visa", False)),
+                            book_url=best_book_url,
+                        )
+                        ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text, tg_proxy)
+                        notified = ok_rep
+                        notify_detail = f"实时刷新推送: {rep_detail}"
+                        add_alert_log(
+                            task_id=task_id,
+                            flight_date=best_date,
+                            price=best_price,
+                            target_price=target_price,
+                            channel_id=channel_id,
+                            status="sent" if ok_rep else "failed",
+                            detail=notify_detail,
+                        )
+                        if ok_rep:
+                            updates["last_reported_at"] = now_iso
 
             update_task(task_id, updates)
             self.broadcast_update(task_id)

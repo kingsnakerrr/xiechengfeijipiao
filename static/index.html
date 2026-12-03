@@ -198,6 +198,37 @@
 
     .price-hit { color: #34d399; font-weight: 700; font-size: 15px; }
     .price-normal { color: #f8fafc; font-weight: 600; font-size: 14px; }
+    .pill-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      text-decoration: none !important;
+      cursor: pointer;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .pill-history {
+      background: rgba(139, 92, 246, 0.18);
+      border-color: rgba(139, 92, 246, 0.42);
+      color: #c4b5fd;
+    }
+    .pill-history:hover { background: rgba(139, 92, 246, 0.32); }
+    .pill-buy {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+    .pill-buy:hover { background: rgba(16, 185, 129, 0.32); }
+    .pill-buy-blue {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(59, 130, 246, 0.45);
+      color: #93c5fd;
+    }
+    .pill-buy-blue:hover { background: rgba(59, 130, 246, 0.32); }
 
     /* Modal */
     .modal-backdrop {
@@ -455,11 +486,11 @@
 
             <div class="switch-row">
               <input type="checkbox" id="setNotifyHit" checked />
-              <label for="setNotifyHit">推送「命中目标低价」实时提醒到 Telegram 频道（默认勾选）</label>
+              <label for="setNotifyHit">命中目标低价时立即推送提醒到 Telegram 频道（默认勾选）</label>
             </div>
             <div class="switch-row">
               <input type="checkbox" id="setNotifyPeriodic" checked />
-              <label for="setNotifyPeriodic">推送「定时播报当前最低价」到 Telegram 频道（默认勾选）</label>
+              <label for="setNotifyPeriodic">每次后台刷新完成后实时推送最新最低价到 Telegram 频道（默认勾选）</label>
             </div>
             <div class="switch-row">
               <input type="checkbox" id="setBotCommands" />
@@ -605,17 +636,7 @@
           <div class="field">
             <label>后台刷新间隔（秒）</label>
             <input type="number" id="intervalSeconds" value="300" min="30" max="86400" required />
-            <small>建议 180~600 秒，每轮自动重新加载网页防止携程停止刷新</small>
-          </div>
-          <div class="field">
-            <label>低价通知冷却时间（分钟）</label>
-            <input type="number" id="cooldownMinutes" value="60" min="1" required />
-            <small>低于阈值后防刷屏冷却；若继续降价会立即秒推</small>
-          </div>
-          <div class="field">
-            <label>定时推送当前最低价（分钟）</label>
-            <input type="number" id="reportIntervalMinutes" value="60" min="0" max="10080" required />
-            <small>填 0 关闭；例如填 60 表示无论是否低于阈值，每 60 分钟自动向频道播报一次当前最低价</small>
+            <small>每轮刷新完成后立刻更新网页并按设置推送到 TG 频道（无冷却限制）</small>
           </div>
         </div>
 
@@ -828,29 +849,39 @@
           let latestHtml = `<span style="color:var(--muted)">暂无</span>`;
           if (t.last_lowest_price !== null) {
             const isHitNow = t.last_lowest_price <= t.target_price;
-            latestHtml = `<span class="${isHitNow ? "price-hit" : "price-normal"}">¥${t.last_lowest_price}</span>`
-              + (isHitNow ? ` <span class="badge badge-green">达标</span>` : "")
-              + `<br><span style="color:var(--muted);font-size:11px;">出发日: ${t.last_lowest_date || t.start_date}</span>`
-              + ` <a href="${t.booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>`;
+            latestHtml = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">`
+              + `<span class="${isHitNow ? "price-hit" : "price-normal"}">¥${t.last_lowest_price}</span>`
+              + (isHitNow ? `<span class="badge badge-green">达标</span>` : "")
+              + `<a href="${t.booking_url}" target="_blank" onclick="event.stopPropagation()" class="pill-btn pill-buy-blue">直接购票 ↗</a>`
+              + `</div>`
+              + `<div style="color:var(--muted);font-size:11px;margin-top:3px;">出发日: ${t.last_lowest_date || t.start_date}</div>`;
           }
 
-          let hitHtml = `<div style="margin-bottom:4px;"><span style="color:#fbbf24;font-weight:600;">目标 ≤ ¥${t.target_price}</span></div>`;
+          let hitHtml = `<div style="margin-bottom:6px;"><span style="color:#fbbf24;font-weight:600;">目标 ≤ ¥${t.target_price}</span></div>`;
           if (t.min_ever_price !== null) {
             const minTime = t.min_ever_at ? t.min_ever_at.replace("T", " ") : "";
-            hitHtml += `<div style="font-size:12px;">历史最低: <strong style="color:#60a5fa">¥${t.min_ever_price}</strong>`
-              + (t.min_ever_booking_url ? ` <a href="${t.min_ever_booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>` : "")
-              + (minTime ? `<br><span style="color:var(--muted);font-size:11px;">${minTime}</span>` : "")
+            hitHtml += `<div style="padding:6px 8px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid var(--border);margin-bottom:5px;">`
+              + `<div class="pill-row" style="margin-top:0;">`
+              + `<span style="font-size:12px;color:#cbd5e1;">历史最低: <strong style="color:#f8fafc;font-size:13px;">¥${t.min_ever_price}</strong></span>`
+              + `<span class="pill-btn pill-history" onclick="event.stopPropagation(); viewPublicPrices(${t.id})">查看历史选择</span>`
+              + (t.min_ever_booking_url ? `<a href="${t.min_ever_booking_url}" target="_blank" onclick="event.stopPropagation()" class="pill-btn pill-buy">最低价购票 ↗</a>` : "")
+              + `</div>`
+              + (minTime ? `<div style="color:var(--muted);font-size:11px;margin-top:3px;">${minTime}</div>` : "")
               + `</div>`;
           } else {
             hitHtml += `<div style="font-size:12px;color:var(--muted);">历史最低: 暂无</div>`;
           }
           if (t.last_hit_price !== null) {
             const hitTime = t.last_hit_at ? t.last_hit_at.replace("T", " ") : "";
-            hitHtml += `<div style="font-size:12px;margin-top:3px;">命中目标: <span class="price-hit">¥${t.last_hit_price}</span>`
-              + (t.hit_booking_url ? ` <a href="${t.hit_booking_url}" target="_blank" onclick="event.stopPropagation()" style="font-size:11px;">购票 ↗</a>` : "")
-              + `<br><span style="color:var(--muted);font-size:11px;">${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}</span></div>`;
+            hitHtml += `<div style="padding:6px 8px;border-radius:8px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);">`
+              + `<div class="pill-row" style="margin-top:0;">`
+              + `<span style="font-size:12px;color:#cbd5e1;">命中目标: <strong class="price-hit" style="font-size:13px;">¥${t.last_hit_price}</strong></span>`
+              + (t.hit_booking_url ? `<a href="${t.hit_booking_url}" target="_blank" onclick="event.stopPropagation()" class="pill-btn pill-buy">命中价购票 ↗</a>` : "")
+              + `</div>`
+              + `<div style="color:var(--muted);font-size:11px;margin-top:3px;">${hitTime}${t.last_hit_date ? ` (${t.last_hit_date})` : ""}</div>`
+              + `</div>`;
           } else {
-            hitHtml += `<div style="font-size:11px;color:var(--muted);margin-top:2px;">命中目标: 暂无</div>`;
+            hitHtml += `<div style="font-size:11px;color:var(--muted);margin-top:3px;">命中目标: 暂无</div>`;
           }
 
           const checkedText = t.last_checked_at ? t.last_checked_at.replace("T", " ") : "尚未刷新";
@@ -1005,8 +1036,6 @@
       $("endDate").required = false;
       $("targetPrice").value = "500";
       $("intervalSeconds").value = "300";
-      $("cooldownMinutes").value = "60";
-      $("reportIntervalMinutes").value = "60";
       $("includeTransitVisa").value = "0";
       setDefaultDates();
       $("taskModal").classList.remove("hidden");
@@ -1036,8 +1065,6 @@
       $("endDate").value = t.end_date || t.start_date;
       $("targetPrice").value = t.target_price;
       $("intervalSeconds").value = t.interval_seconds;
-      $("cooldownMinutes").value = t.cooldown_minutes;
-      $("reportIntervalMinutes").value = t.report_interval_minutes || 0;
       $("includeTransitVisa").value = t.include_transit_visa ? "1" : "0";
       $("taskModal").classList.remove("hidden");
     };
@@ -1070,8 +1097,6 @@
         end_date: endDate,
         target_price: parseInt($("targetPrice").value, 10),
         interval_seconds: parseInt($("intervalSeconds").value, 10),
-        cooldown_minutes: parseInt($("cooldownMinutes").value, 10),
-        report_interval_minutes: parseInt($("reportIntervalMinutes").value, 10) || 0,
         include_transit_visa: $("includeTransitVisa").value === "1",
       };
 
@@ -1160,7 +1185,7 @@
             <td>${priceHtml}</td>
             <td>
               每 ${t.interval_seconds} 秒<br>
-              <span style="color:var(--muted);font-size:11px;">冷却 ${t.cooldown_minutes}m${t.report_interval_minutes ? ` · 定时播报 ${t.report_interval_minutes}m` : ""}</span>
+              <span style="color:var(--muted);font-size:11px;">每次刷新实时推送</span>
             </td>
             <td>
               ${statusBadge(t)}<br>

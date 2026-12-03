@@ -132,10 +132,9 @@ def format_periodic_report_message(
     tag = "🧪 [模拟测试] " if source == "demo" else "📊 "
     visa_status = "⚠️ 需过境签" if transit_visa else "✅ 无需过境签"
     visa_policy = "包含过境签机票" if task.get("include_transit_visa") else "仅限无需过境签"
-    interval_min = int(task.get("report_interval_minutes") or 0)
 
     lines = [
-        f"{tag}<b>携程机票定时最低价播报</b>（每 {interval_min} 分钟）",
+        f"{tag}<b>携程机票实时最新低价播报</b>",
         "",
         f"📍 <b>航线</b>: {route}",
         f"📅 <b>出发日期</b>: <code>{html.escape(flight_date)}</code>",
