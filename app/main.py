@@ -146,6 +146,7 @@ class SettingsUpdateRequest(BaseModel):
     tg_channel_id: Optional[str] = None
     tg_admin_id: Optional[str] = None
     tg_enable_bot_commands: Optional[bool] = None
+    tg_proxy: Optional[str] = None
     ctrip_cookie: Optional[str] = None
     ctrip_proxy: Optional[str] = None
     fetch_engine: Optional[str] = Field(default=None, pattern="^(browser|api)$")
@@ -164,6 +165,7 @@ class TestTelegramRequest(BaseModel):
     tg_bot_token: Optional[str] = None
     tg_channel_id: Optional[str] = None
     tg_admin_id: Optional[str] = None
+    tg_proxy: Optional[str] = None
 
 
 class TestProxyRequest(BaseModel):
@@ -348,6 +350,7 @@ async def api_get_settings(_user: str = Depends(require_auth)):
         "tg_channel_id": s.get("tg_channel_id", ""),
         "tg_admin_id": s.get("tg_admin_id", ""),
         "tg_enable_bot_commands": s.get("tg_enable_bot_commands", "1") == "1",
+        "tg_proxy": s.get("tg_proxy", ""),
         "ctrip_cookie": s.get("ctrip_cookie", ""),
         "ctrip_proxy": s.get("ctrip_proxy", ""),
         "fetch_engine": s.get("fetch_engine", "browser"),
@@ -374,6 +377,8 @@ async def api_update_settings(req: SettingsUpdateRequest, _user: str = Depends(r
         updates["tg_admin_id"] = req.tg_admin_id.strip()
     if req.tg_enable_bot_commands is not None:
         updates["tg_enable_bot_commands"] = "1" if req.tg_enable_bot_commands else "0"
+    if req.tg_proxy is not None:
+        updates["tg_proxy"] = req.tg_proxy.strip()
     if req.ctrip_cookie is not None:
         updates["ctrip_cookie"] = req.ctrip_cookie.strip()
     if req.ctrip_proxy is not None:
@@ -398,7 +403,7 @@ async def api_test_telegram(req: TestTelegramRequest, _user: str = Depends(requi
     token = (req.tg_bot_token if req.tg_bot_token is not None else s.get("tg_bot_token", "")).strip()
     channel_id = (req.tg_channel_id if req.tg_channel_id is not None else s.get("tg_channel_id", "")).strip()
     admin_id = (req.tg_admin_id if req.tg_admin_id is not None else s.get("tg_admin_id", "")).strip()
-    proxy = ""
+    proxy = (req.tg_proxy if req.tg_proxy is not None else s.get("tg_proxy", "")).strip()
 
     ok_bot, bot_msg, bot_info = await verify_bot_token(token, proxy)
     if not ok_bot:

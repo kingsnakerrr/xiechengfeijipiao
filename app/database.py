@@ -206,6 +206,7 @@ def init_db() -> Optional[Tuple[str, str]]:
             "tg_channel_id": "",
             "tg_admin_id": "",
             "tg_enable_bot_commands": "1",
+            "tg_proxy": "",
             "ctrip_cookie": "",
             "ctrip_proxy": "",
             "fetch_engine": "browser",

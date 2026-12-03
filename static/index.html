@@ -446,6 +446,11 @@
                 <input type="text" id="setAdminId" placeholder="例如 123456789（多个用逗号分隔）" />
                 <small>拥有在 TG 内执行 /status、/list 命令的权限</small>
               </div>
+              <div class="field">
+                <label>Telegram 专用代理（可选，国内部署必填）</label>
+                <input type="text" id="setTgProxy" placeholder="例如 http://用户名:密码@192.168.5.22:7890" />
+                <small>仅用于 Telegram 推送，不影响携程直连；海外 VPS 留空即可</small>
+              </div>
             </div>
 
             <div class="switch-row">
@@ -1233,6 +1238,7 @@
       $("setChannelId").value = s.tg_channel_id || "";
       $("setAdminId").value = s.tg_admin_id || "";
       $("setBotCommands").checked = !!s.tg_enable_bot_commands;
+      $("setTgProxy").value = s.tg_proxy || "";
       $("setCookie").value = s.ctrip_cookie || "";
       $("setProxy").value = s.ctrip_proxy || "";
       $("setFetchEngine").value = s.fetch_engine || "browser";
@@ -1255,6 +1261,7 @@
             tg_channel_id: $("setChannelId").value.trim(),
             tg_admin_id: $("setAdminId").value.trim(),
             tg_enable_bot_commands: $("setBotCommands").checked,
+            tg_proxy: $("setTgProxy").value.trim(),
             ctrip_cookie: $("setCookie").value.trim(),
             ctrip_proxy: $("setProxy").value.trim(),
             fetch_engine: $("setFetchEngine").value,
@@ -1294,6 +1301,7 @@
             tg_bot_token: $("setBotToken").value.trim(),
             tg_channel_id: $("setChannelId").value.trim(),
             tg_admin_id: $("setAdminId").value.trim(),
+            tg_proxy: $("setTgProxy").value.trim(),
           }),
         });
         if (res.bot_id) $("setBotId").value = res.bot_id;

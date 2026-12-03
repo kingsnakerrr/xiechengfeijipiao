@@ -94,6 +94,7 @@ class MonitorScheduler:
             settings = get_all_settings()
             cookie = settings.get("ctrip_cookie", "")
             raw_proxy = settings.get("ctrip_proxy", "")
+            tg_proxy = settings.get("tg_proxy", "").strip()
             try:
                 proxy = await proxy_manager.resolve_proxy_url(raw_proxy)
             except Exception as proxy_exc:
@@ -179,7 +180,7 @@ class MonitorScheduler:
                                 source=best.get("source", "ctrip"),
                                 transit_visa=bool(best.get("transit_visa", False)),
                             )
-                            ok, detail = await send_telegram_message(bot_token, channel_id, text)
+                            ok, detail = await send_telegram_message(bot_token, channel_id, text, tg_proxy)
                             notified = ok
                             notify_detail = detail
                             add_alert_log(
@@ -235,7 +236,7 @@ class MonitorScheduler:
                                 source=best.get("source", "ctrip"),
                                 transit_visa=bool(best.get("transit_visa", False)),
                             )
-                            ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text)
+                            ok_rep, rep_detail = await send_telegram_message(bot_token, channel_id, rep_text, tg_proxy)
                             notified = ok_rep
                             notify_detail = f"定时播报: {rep_detail}"
                             add_alert_log(

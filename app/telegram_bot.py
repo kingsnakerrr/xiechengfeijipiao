@@ -181,7 +181,7 @@ class TelegramCommandPoller:
                 token = settings.get("tg_bot_token", "").strip()
                 admin_id = settings.get("tg_admin_id", "").strip()
                 enabled = settings.get("tg_enable_bot_commands", "1") == "1"
-                proxy = ""  # Keep Telegram direct so domestic Ctrip proxies don't block Telegram API
+                proxy = settings.get("tg_proxy", "").strip()
 
                 if not token or not admin_id or not enabled:
                     await asyncio.sleep(5)

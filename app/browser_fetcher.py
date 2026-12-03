@@ -265,15 +265,15 @@ _EXTRACT_JS = """
     const seen = new Set();
     const allEls = Array.from(document.querySelectorAll('span, div, dfn, strong, p'));
     for (const el of allEls) {
-      if (el.children.length > 2) continue;
+      if (el.children.length > 3) continue;
       const t = (el.innerText || '').trim();
-      if (!/^[¥￥]\\s*[\\d,]{3,7}$/.test(t)) continue;
+      if (!/^[¥￥]\\s*[\\d,]{2,7}\\s*起?$/.test(t)) continue;
 
-      // Walk up 2..6 levels to locate the flight card container
+      // Walk up 2..7 levels to locate the flight card container
       let parent = el.parentElement;
-      for (let depth = 0; depth < 6 && parent; depth++) {
+      for (let depth = 0; depth < 7 && parent; depth++) {
         const pt = (parent.innerText || '').trim();
-        if (pt.length > 35 && pt.length < 900 && /\\b\\d{2}:\\d{2}\\b/.test(pt)) {
+        if (pt.length > 35 && pt.length < 1200 && /\\b\\d{2}:\\d{2}\\b/.test(pt)) {
           if (!seen.has(parent)) {
             seen.add(parent);
             const parsed = parseCardText(pt);
@@ -403,6 +403,8 @@ async def fetch_ctrip_via_browser(
 
                         start_ts = time.monotonic()
                         last_change_ts = start_ts
+                        min_wait_seconds = min(20, max_wait_seconds)
+                        clicked_lowest_sort = False
                         best_seen_price: Optional[int] = None
                         best_seen_count = 0
                         latest_valid: List[Dict[str, Any]] = []
@@ -412,6 +414,24 @@ async def fetch_ctrip_via_browser(
                         last_page_title = ""
                         while (time.monotonic() - start_ts) < max_wait_seconds:
                             await asyncio.sleep(2.0)
+
+                            # Click "低价优先" once rendered so cheapest flights sort to the top
+                            if not clicked_lowest_sort:
+                                try:
+                                    clicked = await page.evaluate(
+                                        """() => {
+                                            const els = Array.from(document.querySelectorAll('span, div, button, a, li'));
+                                            const btn = els.find(e => (e.innerText || '').trim() === '低价优先');
+                                            if (btn) { btn.click(); return true; }
+                                            return false;
+                                        }"""
+                                    )
+                                    if clicked:
+                                        clicked_lowest_sort = True
+                                        last_change_ts = time.monotonic()
+                                except Exception:
+                                    pass
+
                             try:
                                 snap = await page.evaluate(_EXTRACT_JS)
                             except Exception:
@@ -450,14 +470,21 @@ async def fetch_ctrip_via_browser(
                                     )
                                 last_change_ts = time.monotonic()
 
+                            elapsed_total = time.monotonic() - start_ts
                             elapsed_since_change = time.monotonic() - last_change_ts
                             is_loading = bool(snap.get("isLoading"))
 
-                            if cur_min is not None and not is_loading and elapsed_since_change >= stable_seconds:
+                            # Never exit before min_wait_seconds (default 20s) so streaming low-price quotes finish arriving
+                            if (
+                                elapsed_total >= min_wait_seconds
+                                and cur_min is not None
+                                and not is_loading
+                                and elapsed_since_change >= stable_seconds
+                            ):
                                 logger.info(
                                     "Ctrip page settled for %s in %.1fs (min=¥%s, flights=%d)",
                                     d_str,
-                                    time.monotonic() - start_ts,
+                                    elapsed_total,
                                     cur_min,
                                     cur_count,
                                 )
